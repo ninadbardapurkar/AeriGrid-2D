@@ -1,0 +1,9 @@
+<svg width="64" height="64" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g id="battery-top">
+<path id="Power-lead stub" d="M46 27H51L54 30H57.25V37H52.25L49.25 34H46V27Z" fill="white" stroke-width="1.5" stroke="black"/>
+<rect id="LiPo pack body" x="6.75" y="13" width="39.5" height="38" rx="2" fill="white" stroke-width="1.5" stroke="black"/>
+<path id="Center strap band" d="M6.75 29.25H46.25M6.75 34.75H46.25" stroke-width="1.5" stroke="black"/>
+<path id="Positive terminal" d="M35.75 24H40.25M38 21.75V26.25" stroke-width="1.5" stroke="black"/>
+<path id="Negative terminal" d="M35.75 40H40.25" stroke-width="1.5" stroke="black"/>
+</g>
+</svg>

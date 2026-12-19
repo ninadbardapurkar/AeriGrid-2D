@@ -1,0 +1,10 @@
+<svg width="64" height="64" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g id="servo-top">
+<path id="Servo casing with mounting tabs" d="M14 8H50V26.25H57.25V37.75H50V56H14V37.75H6.75V26.25H14V8Z" fill="white" stroke-width="1.5" stroke="black"/>
+<circle id="Left tab mounting hole" cx="10.375" cy="32" r="1.45" fill="white" stroke-width="1.5" stroke="black"/>
+<circle id="Right tab mounting hole" cx="53.625" cy="32" r="1.45" fill="white" stroke-width="1.5" stroke="black"/>
+<rect id="Horizontal servo horn" x="17.5" y="20.5" width="29" height="5" rx="0.5" fill="white" stroke-width="1.5" stroke="black"/>
+<circle id="Output spline" cx="32" cy="23" r="6.75" fill="white" stroke-width="1.5" stroke="black"/>
+<circle id="Spline hub" cx="32" cy="23" r="2.15" fill="white" stroke-width="1.5" stroke="black"/>
+</g>
+</svg>

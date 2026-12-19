@@ -1,0 +1,11 @@
+<svg width="64" height="64" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g id="motor-top">
+<circle id="Motor bell" cx="32" cy="32" r="25.25" fill="white" stroke-width="1.5" stroke="black"/>
+<circle id="Stator ring" cx="32" cy="32" r="13.25" fill="white" stroke-width="1.5" stroke="black"/>
+<path id="Front mounting crosshair" d="M29 12H35M32 9V15" stroke-width="1.5" stroke="black"/>
+<path id="Right mounting crosshair" d="M49 32H55M52 29V35" stroke-width="1.5" stroke="black"/>
+<path id="Rear mounting crosshair" d="M29 52H35M32 49V55" stroke-width="1.5" stroke="black"/>
+<path id="Left mounting crosshair" d="M9 32H15M12 29V35" stroke-width="1.5" stroke="black"/>
+<circle id="Shaft dot" cx="32" cy="32" r="2.6" fill="black"/>
+</g>
+</svg>

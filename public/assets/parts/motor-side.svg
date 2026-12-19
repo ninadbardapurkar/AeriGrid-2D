@@ -1,0 +1,8 @@
+<svg width="64" height="64" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g id="motor-side">
+<rect id="Center shaft pin" x="29.25" y="14" width="5.5" height="9" fill="white" stroke-width="1.5" stroke="black"/>
+<rect id="Stator cylinder" x="10.75" y="23" width="42.5" height="22.5" fill="white" stroke-width="1.5" stroke="black"/>
+<path id="Cooling notches" d="M17 40V28H20V40M23 40V28H26V40M29 40V28H32V40M35 40V28H38V40M41 40V28H44V40" stroke-width="1.5" stroke="black"/>
+<rect id="Mounting flange" x="6.75" y="45.5" width="50.5" height="4.5" fill="white" stroke-width="1.5" stroke="black"/>
+</g>
+</svg>

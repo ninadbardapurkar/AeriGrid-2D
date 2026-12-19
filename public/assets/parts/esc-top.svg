@@ -1,0 +1,10 @@
+<svg width="64" height="64" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g id="esc-top">
+<rect id="ESC circuit board" x="11" y="6.75" width="42" height="50.5" rx="1.5" fill="white" stroke-width="1.5" stroke="black"/>
+<rect id="Motor phase pad 1" x="18" y="12.75" width="5.5" height="5.5" fill="white" stroke-width="1.5" stroke="black"/>
+<rect id="Motor phase pad 2" x="29.25" y="12.75" width="5.5" height="5.5" fill="white" stroke-width="1.5" stroke="black"/>
+<rect id="Motor phase pad 3" x="40.5" y="12.75" width="5.5" height="5.5" fill="white" stroke-width="1.5" stroke="black"/>
+<rect id="Battery power pad 1" x="21" y="44" width="7" height="7" fill="white" stroke-width="1.5" stroke="black"/>
+<rect id="Battery power pad 2" x="36" y="44" width="7" height="7" fill="white" stroke-width="1.5" stroke="black"/>
+</g>
+</svg>

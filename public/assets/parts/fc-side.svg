@@ -1,0 +1,8 @@
+<svg width="64" height="64" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g id="fc-side">
+<rect id="Left vibration damper" x="11.25" y="39" width="7" height="4" rx="0.75" fill="white" stroke-width="1.5" stroke="black"/>
+<rect id="Right vibration damper" x="45.75" y="39" width="7" height="4" rx="0.75" fill="white" stroke-width="1.5" stroke="black"/>
+<rect id="Low-profile control box" x="6.75" y="21" width="50.5" height="18" rx="2" fill="white" stroke-width="1.5" stroke="black"/>
+<path id="Lid seam" d="M6.75 26.5H57.25" stroke-width="1.5" stroke="black"/>
+</g>
+</svg>
