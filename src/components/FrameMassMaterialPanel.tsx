@@ -1,5 +1,6 @@
 import React from 'react';
 import { DEFAULT_CUSTOM_MATERIAL, resolveMaterialsMap } from '../engine/presets';
+import { formatInr, resolveFrameMaterialCostSpec } from '../engine/bom';
 import { MaterialId } from '../engine/types';
 import { useProjectStore } from '../store/useProjectStore';
 
@@ -27,7 +28,10 @@ export const FrameMassMaterialPanel: React.FC<FrameMassMaterialPanelProps> = ({
   const updateCustomMaterial = useProjectStore((s) => s.updateCustomMaterial);
   const setFrameWeightMode = useProjectStore((s) => s.setFrameWeightMode);
   const setManualFrameMassG = useProjectStore((s) => s.setManualFrameMassG);
+  const setFrameCostPerKgInr = useProjectStore((s) => s.setFrameCostPerKgInr);
   const applyMaterialToAllFrame = useProjectStore((s) => s.applyMaterialToAllFrame);
+
+  const frameCostSpec = resolveFrameMaterialCostSpec(project);
 
   const weightMode = project.frameWeightMode ?? 'calculated';
   const customMat = project.customMaterial ?? DEFAULT_CUSTOM_MATERIAL;
@@ -244,6 +248,32 @@ export const FrameMassMaterialPanel: React.FC<FrameMassMaterialPanelProps> = ({
           </label>
         </div>
       )}
+
+      {/* Frame Material Cost (₹/kg) */}
+      <div className="flex items-center justify-between gap-2 border-t border-black pt-2">
+        <label className="flex items-center gap-1.5 min-w-0">
+          <span className="font-mono text-[9px] uppercase tracking-wider text-black/70 shrink-0">
+            COST (₹/KG)
+          </span>
+          <input
+            type="number"
+            min={0}
+            step={50}
+            aria-label="Frame Material Cost per Kg INR"
+            value={Math.round(frameCostSpec.ratePerKgInr)}
+            onChange={(e) => {
+              const v = parseFloat(e.target.value);
+              if (!Number.isNaN(v)) {
+                setFrameCostPerKgInr(Math.max(0, v));
+              }
+            }}
+            className="w-20 border border-black bg-white px-1.5 py-0.5 text-right font-mono text-xs tabular-nums text-black focus:outline-none focus:ring-1 focus:ring-black"
+          />
+        </label>
+        <span className="font-mono text-[10px] font-bold tabular-nums shrink-0">
+          EST: {formatInr(Math.round((totalFrameMassG / 1000) * frameCostSpec.ratePerKgInr))}
+        </span>
+      </div>
 
       {/* Live Breakdown Strip */}
       <div className="border-t border-black pt-1.5 font-mono text-[10px] font-semibold tabular-nums text-black">

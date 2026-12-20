@@ -17,12 +17,12 @@ const PART_CATALOG: Array<{
   label: string;
   spec: string;
 }> = [
-  { category: 'motor', label: 'Brushless Motor', spec: '28mm · 42g · 950g' },
-  { category: 'fc', label: 'Flight Controller', spec: '36×36mm · 18g' },
-  { category: 'battery', label: 'LiPo Battery', spec: '35×105mm · 245g' },
-  { category: 'esc', label: 'ESC Module', spec: '30×30mm · 14g' },
-  { category: 'servo', label: 'Tilt Servo', spec: '24×32mm · 22g' },
-  { category: 'payload', label: 'Payload / Cam', spec: '40×40mm · 65g' },
+  { category: 'motor', label: 'Brushless Motor', spec: '28mm · 45g · ₹460' },
+  { category: 'fc', label: 'Flight Controller', spec: '36×36mm · 18g · ₹5,500' },
+  { category: 'battery', label: 'LiPo Battery', spec: '38×110mm · 260g · ₹1,620' },
+  { category: 'esc', label: 'ESC Module', spec: '36×36mm · 16g · ₹360' },
+  { category: 'servo', label: 'Tilt Servo', spec: '24×32mm · 22g · ₹499' },
+  { category: 'payload', label: 'Payload / Cam', spec: '50×50mm · 120g · Custom ₹' },
 ];
 
 export const PartsTab: React.FC = () => {
@@ -46,6 +46,7 @@ export const PartsTab: React.FC = () => {
   const [cL, setCL] = useState(22);
   const [cH, setCH] = useState(10);
   const [cMass, setCMass] = useState(18);
+  const [cPrice, setCPrice] = useState('');
   const [cAllowOverhang, setCAllowOverhang] = useState(true);
 
   const handleRoleChange = (role: CustomRole) => {
@@ -58,6 +59,9 @@ export const PartsTab: React.FC = () => {
     e.preventDefault();
     const trimmed = cName.trim();
     if (!trimmed) return;
+    const parsedPrice = cPrice.trim() !== '' ? parseFloat(cPrice) : NaN;
+    const unitPriceInr =
+      !Number.isNaN(parsedPrice) && parsedPrice >= 0 ? parsedPrice : null;
     addCustomTemplate(
       {
         name: trimmed,
@@ -68,11 +72,13 @@ export const PartsTab: React.FC = () => {
         heightMm: Math.max(2, cH),
         massG: Math.max(0.5, cMass),
         allowOverhang: cAllowOverhang,
+        unitPriceInr,
       },
       true
     );
     setCName('');
     setCNote('');
+    setCPrice('');
   };
 
   return (
@@ -201,7 +207,7 @@ export const PartsTab: React.FC = () => {
               </label>
             </div>
 
-            <div className="grid grid-cols-2 gap-1.5 items-end">
+            <div className="grid grid-cols-3 gap-1.5 items-end">
               <label className="block">
                 <span className="mb-0.5 block font-mono text-[9px] uppercase tracking-wider text-black/70">
                   MASS (g)
@@ -215,14 +221,28 @@ export const PartsTab: React.FC = () => {
                   className="w-full border border-black bg-white px-1.5 py-1 text-right font-mono text-xs tabular-nums focus:outline-none"
                 />
               </label>
+              <label className="block">
+                <span className="mb-0.5 block font-mono text-[9px] uppercase tracking-wider text-black/70">
+                  COST (₹)
+                </span>
+                <input
+                  type="number"
+                  min={0}
+                  step={1}
+                  placeholder="Opt"
+                  value={cPrice}
+                  onChange={(e) => setCPrice(e.target.value)}
+                  className="w-full border border-black bg-white px-1.5 py-1 text-right font-mono text-xs tabular-nums placeholder:text-black/35 focus:outline-none"
+                />
+              </label>
               <button
                 type="button"
                 onClick={() => setCAllowOverhang((v) => !v)}
-                className={`border border-black px-2 py-1 font-mono text-[9px] font-semibold uppercase tracking-wider ${
+                className={`border border-black px-1.5 py-1 font-mono text-[9px] font-semibold uppercase tracking-wider ${
                   cAllowOverhang ? 'bg-black text-white' : 'bg-white text-black'
                 }`}
               >
-                OVERHANG: {cAllowOverhang ? 'ALLOW' : 'FLAG'}
+                {cAllowOverhang ? 'OVH: ALLOW' : 'OVH: FLAG'}
               </button>
             </div>
 

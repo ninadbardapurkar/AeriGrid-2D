@@ -1,5 +1,7 @@
 import React from 'react';
 import { useProjectStore } from '../store/useProjectStore';
+import { VibrationPanel } from './VibrationPanel';
+import { ArduPilotPanel } from './ArduPilotPanel';
 
 export const SolverTab: React.FC = () => {
   const environment = useProjectStore((s) => s.project.environment);
@@ -249,6 +251,12 @@ export const SolverTab: React.FC = () => {
           PURE BEAM BENDING · EXCLUDES BOLT/CLAMP SHEAR &amp; LAYER DELAMINATION
         </p>
       </div>
+
+      {/* Cantilever Arm Vibrational Resonance Analysis */}
+      <VibrationPanel />
+
+      {/* ArduPilot .param & Initial PID Generator */}
+      <ArduPilotPanel />
     </div>
   );
 };

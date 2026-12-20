@@ -24,6 +24,9 @@ export const ChassisSketchBar: React.FC = () => {
   );
   const chassisOpError = useProjectStore((s) => s.chassisOpError);
   const holesCount = useProjectStore((s) => s.project.chassis?.holes?.length ?? 0);
+  const verticesCount = useProjectStore(
+    (s) => s.project.chassis?.vertices?.length ?? 0
+  );
 
   const setChassisTool = useProjectStore((s) => s.setChassisTool);
   const setChassisBoolMode = useProjectStore((s) => s.setChassisBoolMode);
@@ -39,7 +42,11 @@ export const ChassisSketchBar: React.FC = () => {
     return () => clearTimeout(timer);
   }, [chassisOpError, clearChassisOpError]);
 
-  if (selectedKind !== 'chassis') {
+  if (
+    selectedKind !== 'chassis' &&
+    chassisTool === 'edit' &&
+    verticesCount > 0
+  ) {
     return null;
   }
 

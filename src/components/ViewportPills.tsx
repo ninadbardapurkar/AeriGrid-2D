@@ -8,7 +8,13 @@ const SNAP_OPTIONS: Array<{ value: 0 | 1 | 5 | 10; label: string }> = [
   { value: 10, label: '10mm' },
 ];
 
-export const ViewportPills: React.FC = () => {
+export interface ViewportPillsProps {
+  onReturnDashboard?: () => void;
+}
+
+export const ViewportPills: React.FC<ViewportPillsProps> = ({
+  onReturnDashboard,
+}) => {
   const gridSnapMm = useProjectStore((s) => s.gridSnapMm);
   const setGridSnap = useProjectStore((s) => s.setGridSnap);
   const zoom = useProjectStore((s) => s.camera.zoom);
@@ -35,6 +41,17 @@ export const ViewportPills: React.FC = () => {
       className="pointer-events-auto absolute bottom-4 left-10 z-30 flex items-center gap-2 font-mono text-[11px] tabular-nums select-none"
       aria-label="Viewport Controls"
     >
+      {onReturnDashboard && (
+        <button
+          type="button"
+          onClick={onReturnDashboard}
+          className="pointer-events-auto border border-black bg-white px-2.5 py-1 font-semibold uppercase tracking-wider text-black hover:bg-black hover:text-white transition-none"
+          title="Return to AeroGrid 2D Dashboard"
+        >
+          [ ← DASHBOARD ]
+        </button>
+      )}
+
       {/* Snap selector pill */}
       <div className="pointer-events-auto flex items-center border border-black bg-white">
         <span className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider border-r border-black">

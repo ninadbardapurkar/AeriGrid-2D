@@ -11,9 +11,18 @@ import { PartsTab } from './PartsTab';
 import { InspectTab } from './InspectTab';
 import { SolverTab } from './SolverTab';
 import { AeroGridLogo } from './AeroGridLogo';
+import { VersionsDrawer } from './VersionsDrawer';
+import { BomDrawer } from './BomDrawer';
+import { useIterationsStore } from '../store/useIterationsStore';
+import { haveProjectStatesDiverged } from '../engine/iterations';
+import { buildBomSummary, formatInr } from '../engine/bom';
+import { usePwaInstall } from '../hooks/usePwaInstall';
+import { isDesktopRuntime } from '../config/release';
+import { canAccessFeature } from '../engine/entitlements';
+import { useAuthStore } from '../store/useAuthStore';
 
 const PRESETS: Array<{ id: PresetId; label: string }> = [
-  { id: 'edhitha-y3-120', label: 'Edhitha Y3-120 (800g Target)' },
+  { id: 'edhitha-y3-120', label: 'Demo Design Y3-120 (800g Target)' },
   { id: 'tricopter-y3-120', label: 'Y3-120 Tricopter' },
   { id: 'tricopter-y3-asym', label: 'Y3 Asymmetric Test' },
   { id: 'quad-x-450', label: 'Quad-X 450mm' },
@@ -35,14 +44,59 @@ export const ControlRail: React.FC = () => {
   const historyPast = useProjectStore((s) => s.historyPast);
   const historyFuture = useProjectStore((s) => s.historyFuture);
   const loadPreset = useProjectStore((s) => s.loadPreset);
+  const createNewDesign = useProjectStore((s) => s.createNewDesign);
+  const savedPresets = useProjectStore((s) => s.savedPresets);
+  const saveProjectAsPreset = useProjectStore((s) => s.saveProjectAsPreset);
+  const loadSavedPreset = useProjectStore((s) => s.loadSavedPreset);
+  const deleteSavedPreset = useProjectStore((s) => s.deleteSavedPreset);
   const setActiveTab = useProjectStore((s) => s.setActiveTab);
   const undo = useProjectStore((s) => s.undo);
   const redo = useProjectStore((s) => s.redo);
   const exportProjectJson = useProjectStore((s) => s.exportProjectJson);
   const importProjectJson = useProjectStore((s) => s.importProjectJson);
 
+  const iterations = useIterationsStore((s) => s.iterations);
+  const activeParentIterationId = useIterationsStore(
+    (s) => s.activeParentIterationId
+  );
+  const drawerOpen = useIterationsStore((s) => s.drawerOpen);
+  const setDrawerOpen = useIterationsStore((s) => s.setDrawerOpen);
+  const toggleDrawer = useIterationsStore((s) => s.toggleDrawer);
+
+  const bomDrawerOpen = useProjectStore((s) => s.bomDrawerOpen);
+  const setBomDrawerOpen = useProjectStore((s) => s.setBomDrawerOpen);
+  const toggleBomDrawer = useProjectStore((s) => s.toggleBomDrawer);
+
+  const bomSummary = React.useMemo(
+    () => buildBomSummary(project, analysis),
+    [project, analysis]
+  );
+
+  const { canInstall, promptInstall } = usePwaInstall();
+  const showInstallBtn = canInstall && !isDesktopRuntime();
+
+  const latestIteration =
+    iterations.length > 0 ? iterations[iterations.length - 1] : null;
+  const activeParent = activeParentIterationId
+    ? iterations.find((i) => i.id === activeParentIterationId) ?? null
+    : null;
+  const compareRef = activeParent ?? latestIteration;
+  const hasUnsavedChanges = compareRef
+    ? haveProjectStatesDiverged(project, compareRef.snapshot)
+    : false;
+  const modifiedFromParent = activeParent
+    ? haveProjectStatesDiverged(project, activeParent.snapshot)
+    : false;
+
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
+  const [savePresetOpen, setSavePresetOpen] = useState(false);
+  const [presetNameInput, setPresetNameInput] = useState('');
+
+  const activeSavedPreset = savedPresets.find((p) => p.id === project.id) ?? null;
+  const selectValue = activeSavedPreset
+    ? `saved:${activeSavedPreset.id}`
+    : project.presetId;
 
   const handleExportJson = () => {
     const json = exportProjectJson();
@@ -74,7 +128,7 @@ export const ControlRail: React.FC = () => {
   };
 
   return (
-    <div className="flex h-full flex-col bg-white text-black">
+    <div className="relative flex h-full flex-col bg-white text-black">
       {/* Pinned Compact Header */}
       <header className="shrink-0 border-b border-black px-2.5 py-2 space-y-2">
         <div className="flex items-center justify-between gap-1">
@@ -133,7 +187,19 @@ export const ControlRail: React.FC = () => {
             </button>
             <button
               type="button"
-              onClick={() => exportBaseplateDxf(project, analysis)}
+              onClick={() => {
+                const { user, isPro, openUpgradeModal } =
+                  useAuthStore.getState();
+                const access = canAccessFeature(
+                  { isSignedIn: Boolean(user), isPro },
+                  'dxf_export'
+                );
+                if (!access.allowed) {
+                  openUpgradeModal('dxf_export');
+                  return;
+                }
+                exportBaseplateDxf(project, analysis);
+              }}
               title="Export 1:1 mm Baseplate DXF for Onshape"
               aria-label="Export DXF"
               className="border border-black bg-white px-1 py-[2px] font-mono text-[9.5px] font-semibold uppercase tracking-wider text-black hover:bg-black hover:text-white"
@@ -167,33 +233,175 @@ export const ControlRail: React.FC = () => {
           </div>
         </div>
 
-        {/* Preset Selector */}
-        <div className="flex items-center gap-2">
+        {/* Line 1: Preset Selector + Save Preset + New Design (+ NEW) */}
+        <div className="flex items-center gap-1">
           <span className="font-mono text-[10px] uppercase tracking-wider text-black/60 shrink-0">
             PRESET
           </span>
           <select
             aria-label="Preset Configuration"
-            value={project.presetId}
+            value={selectValue}
             onChange={(e) => {
               const val = e.target.value;
-              if (val !== 'custom') {
-                setImportError(null);
+              setImportError(null);
+              if (val.startsWith('saved:')) {
+                loadSavedPreset(val.slice(6));
+              } else if (val !== 'custom') {
                 loadPreset(val as PresetId);
               }
             }}
-            className="w-full border border-black bg-white px-2 py-1 font-mono text-[11px] text-black focus:outline-none focus:ring-1 focus:ring-black"
+            className="flex-1 min-w-0 border border-black bg-white px-2 py-1 font-mono text-[11px] text-black focus:outline-none focus:ring-1 focus:ring-black"
           >
-            {project.presetId === 'custom' && (
+            {project.presetId === 'custom' && !activeSavedPreset && (
               <option value="custom">Custom ({project.name})</option>
             )}
-            {PRESETS.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.label}
-              </option>
-            ))}
+            {savedPresets.length > 0 && (
+              <optgroup label="SAVED PRESETS">
+                {savedPresets.map((sp) => (
+                  <option key={sp.id} value={`saved:${sp.id}`}>
+                    ★ {sp.name}
+                  </option>
+                ))}
+              </optgroup>
+            )}
+            <optgroup label="BUILT-IN PRESETS">
+              {PRESETS.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.label}
+                </option>
+              ))}
+            </optgroup>
           </select>
+          <button
+            type="button"
+            onClick={() => {
+              setPresetNameInput(project.name);
+              setSavePresetOpen((o) => !o);
+            }}
+            title="Save current design progress as a Preset"
+            aria-label="Save to Preset"
+            className={`shrink-0 border border-black px-1.5 py-1 font-mono text-[10px] font-bold uppercase tracking-wider whitespace-nowrap ${
+              savePresetOpen
+                ? 'bg-black text-white'
+                : 'bg-white text-black hover:bg-black hover:text-white'
+            }`}
+          >
+            SAVE
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setImportError(null);
+              setSavePresetOpen(false);
+              createNewDesign();
+            }}
+            title="Start a blank custom design"
+            aria-label="New Design"
+            className="shrink-0 border border-black bg-white px-1.5 py-1 font-mono text-[10px] font-bold uppercase tracking-wider text-black hover:bg-black hover:text-white whitespace-nowrap"
+          >
+            + NEW
+          </button>
         </div>
+
+        {/* Inline Save-to-Preset Form */}
+        {savePresetOpen && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              saveProjectAsPreset(presetNameInput);
+              setSavePresetOpen(false);
+            }}
+            className="flex items-center gap-1"
+          >
+            <input
+              type="text"
+              value={presetNameInput}
+              onChange={(e) => setPresetNameInput(e.target.value)}
+              placeholder="Preset name..."
+              aria-label="Preset Name"
+              className="flex-1 min-w-0 border border-black bg-white px-2 py-0.5 font-mono text-[10.5px] text-black focus:outline-none"
+            />
+            <button
+              type="submit"
+              className="shrink-0 border border-black bg-black px-2 py-0.5 font-mono text-[9.5px] font-bold uppercase text-white hover:bg-white hover:text-black"
+            >
+              ✓ SAVE
+            </button>
+            {activeSavedPreset && (
+              <button
+                type="button"
+                onClick={() => {
+                  deleteSavedPreset(activeSavedPreset.id);
+                  setSavePresetOpen(false);
+                }}
+                title="Delete this saved preset"
+                className="shrink-0 border border-black bg-white px-1.5 py-0.5 font-mono text-[9.5px] font-bold uppercase text-black hover:bg-black hover:text-white"
+              >
+                DEL
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setSavePresetOpen(false)}
+              className="shrink-0 border border-black bg-white px-1.5 py-0.5 font-mono text-[9.5px] font-bold text-black hover:bg-black hover:text-white"
+            >
+              ×
+            </button>
+          </form>
+        )}
+
+        {/* Line 2: Versions & BOM Drawers (+ optional PWA Install) */}
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              if (!drawerOpen) setBomDrawerOpen(false);
+              toggleDrawer();
+            }}
+            aria-expanded={drawerOpen}
+            aria-label="Toggle Design Versions Drawer"
+            className={`flex-1 border border-black px-2 py-1 font-mono text-[10px] font-semibold uppercase tracking-wider whitespace-nowrap ${
+              drawerOpen
+                ? 'bg-black text-white'
+                : 'bg-white text-black hover:bg-black hover:text-white'
+            }`}
+          >
+            [ VERSIONS ({iterations.length}){hasUnsavedChanges ? ' •' : ''} ]
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (!bomDrawerOpen) setDrawerOpen(false);
+              toggleBomDrawer();
+            }}
+            aria-expanded={bomDrawerOpen}
+            aria-label="Toggle Bill of Materials Drawer"
+            className={`flex-1 border border-black px-2 py-1 font-mono text-[10px] font-semibold uppercase tracking-wider tabular-nums whitespace-nowrap ${
+              bomDrawerOpen
+                ? 'bg-black text-white'
+                : 'bg-white text-black hover:bg-black hover:text-white'
+            }`}
+          >
+            [ BOM · {formatInr(bomSummary.totalBuildCostInr)} ]
+          </button>
+          {showInstallBtn && (
+            <button
+              type="button"
+              onClick={() => void promptInstall()}
+              title="Install AeroGrid 2D Desktop PWA"
+              aria-label="Install AeroGrid 2D"
+              className="shrink-0 border border-black bg-white px-2 py-1 font-mono text-[10px] font-semibold uppercase tracking-wider text-black hover:bg-black hover:text-white whitespace-nowrap"
+            >
+              [ INSTALL ]
+            </button>
+          )}
+        </div>
+
+        {activeParent && modifiedFromParent && (
+          <div className="font-mono text-[9.5px] uppercase tracking-wider text-black/75">
+            MODIFIED FROM {activeParent.versionTag}
+          </div>
+        )}
 
         {importError && (
           <div className="alert-hatch border border-black px-2 py-1 flex items-center justify-between">
@@ -262,6 +470,9 @@ export const ControlRail: React.FC = () => {
           {analysis.com.z.toFixed(1)})
         </span>
       </footer>
+
+      <VersionsDrawer />
+      <BomDrawer />
     </div>
   );
 };

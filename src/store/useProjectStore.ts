@@ -7,6 +7,14 @@ import {
 } from '../engine/chassis';
 import { analyzeProject } from '../engine/physics';
 import { createPresetProject, DEFAULT_CUSTOM_MATERIAL } from '../engine/presets';
+import { extractIterationMetrics } from '../engine/iterations';
+import {
+  buildCloudPresetId,
+  getScopedStorageKeys,
+  serializeDesignIterationRow,
+} from '../engine/syncHelpers';
+import { supabase } from '../lib/supabase';
+import { useAuthStore } from './useAuthStore';
 import {
   AnalysisSnapshot,
   AnnotationCallout,
@@ -28,9 +36,9 @@ import {
   SpinDirection,
 } from '../engine/types';
 
-const STORAGE_KEY = 'aerogrid_project_v2';
 const CUSTOM_PARTS_STORAGE_KEY = 'aerogrid_custom_parts_v1';
 const MAX_HISTORY = 50;
+let activeStorageScope = 'guest';
 
 export interface CameraState {
   zoom: number;
@@ -59,8 +67,17 @@ export interface ProjectStoreState {
   historyPast: DroneProject[];
   historyFuture: DroneProject[];
   customTemplates: CustomPartTemplate[];
+  savedPresets: DroneProject[];
+  storageScope: string;
+  bomDrawerOpen: boolean;
 
+  switchStorageScope: (scope: string) => void;
+  hydrateCloudPresets: (cloudPresets: DroneProject[]) => void;
   loadPreset: (presetId: PresetId) => void;
+  createNewDesign: () => void;
+  saveProjectAsPreset: (name?: string) => DroneProject;
+  loadSavedPreset: (id: string) => void;
+  deleteSavedPreset: (id: string) => void;
   selectPart: (
     id: string | null,
     kind?: 'component' | 'arm' | 'chassis' | 'annotation' | null
@@ -138,13 +155,32 @@ export interface ProjectStoreState {
   updateCustomMaterial: (patch: Partial<CustomMaterialSpec>) => void;
   setFrameWeightMode: (mode: FrameWeightMode) => void;
   setManualFrameMassG: (massG: number | null) => void;
+  setFrameCostPerKgInr: (costPerKgInr: number | undefined) => void;
   applyMaterialToAllFrame: (materialId: MaterialId) => void;
+  updateComponentMarketInfo: (
+    componentId: string,
+    patch: {
+      marketUrl?: string;
+      vendorName?: string;
+      unitPriceInr?: number | null;
+    },
+    applyToSameName?: boolean
+  ) => void;
+  setBomDrawerOpen: (open: boolean) => void;
+  toggleBomDrawer: () => void;
+  setBatteryCellsS: (cellsS: number) => void;
+  updateMotorVibrationConfig: (
+    motorId: string,
+    patch: { kv?: number; hoverRpmOverride?: number | null },
+    applyToAllKv?: boolean
+  ) => void;
   updateEnvironment: (patch: Partial<EnvironmentConfig>) => void;
   commitSnapshot: () => void;
   undo: () => void;
   redo: () => void;
   exportProjectJson: () => string;
   importProjectJson: (json: string) => { ok: boolean; error?: string };
+  restoreSnapshot: (snapshot: DroneProject) => void;
 }
 
 const DEFAULT_CAMERA: CameraState = { zoom: 1.0, panX: 0, panY: 0 };
@@ -166,10 +202,11 @@ function isValidProject(data: unknown): data is DroneProject {
   return true;
 }
 
-function loadInitialProject(): DroneProject {
+function loadInitialProject(scope = activeStorageScope): DroneProject {
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
-      const raw = window.localStorage.getItem(STORAGE_KEY);
+      const { projectKey } = getScopedStorageKeys(scope);
+      const raw = window.localStorage.getItem(projectKey);
       if (raw) {
         const parsed: unknown = JSON.parse(raw);
         if (isValidProject(parsed)) {
@@ -201,7 +238,8 @@ function loadInitialProject(): DroneProject {
 function saveProjectToStorage(project: DroneProject): void {
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(project));
+      const { projectKey } = getScopedStorageKeys(activeStorageScope);
+      window.localStorage.setItem(projectKey, JSON.stringify(project));
     }
   } catch {
     // Ignore storage quota or private-mode errors
@@ -232,6 +270,35 @@ function saveCustomTemplates(templates: CustomPartTemplate[]): void {
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
       window.localStorage.setItem(CUSTOM_PARTS_STORAGE_KEY, JSON.stringify(templates));
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function loadSavedPresets(scope = activeStorageScope): DroneProject[] {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const { savedPresetsKey } = getScopedStorageKeys(scope);
+      const raw = window.localStorage.getItem(savedPresetsKey);
+      if (raw) {
+        const parsed: unknown = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          return parsed.filter(isValidProject);
+        }
+      }
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return [];
+}
+
+function saveSavedPresets(presets: DroneProject[]): void {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const { savedPresetsKey } = getScopedStorageKeys(activeStorageScope);
+      window.localStorage.setItem(savedPresetsKey, JSON.stringify(presets));
     }
   } catch {
     // Ignore storage errors
@@ -272,6 +339,10 @@ function createDefaultComponent(
         peakThrustG: 1000,
         propDiameterMm: 203,
         spinDirection: 'CW',
+        kv: 1000,
+        unitPriceInr: 460,
+        vendorName: 'Robu.in',
+        marketUrl: 'https://robu.in/?s=A2212+1000KV+Brushless+Motor',
       };
     case 'fc':
       return {
@@ -286,6 +357,9 @@ function createDefaultComponent(
         lengthMm: 36,
         heightMm: 10,
         massG: 18,
+        unitPriceInr: 5500,
+        vendorName: 'Robu.in',
+        marketUrl: 'https://robu.in/?s=Pixhawk+2.4.8+Flight+Controller',
       };
     case 'battery':
       return {
@@ -300,6 +374,9 @@ function createDefaultComponent(
         lengthMm: 110,
         heightMm: 30,
         massG: 260,
+        unitPriceInr: 1620,
+        vendorName: 'Robu.in',
+        marketUrl: 'https://robu.in/?s=2200mAh+3S+LiPo+Battery',
       };
     case 'esc':
       return {
@@ -314,6 +391,9 @@ function createDefaultComponent(
         lengthMm: 36,
         heightMm: 8,
         massG: 16,
+        unitPriceInr: 360,
+        vendorName: 'Robu.in',
+        marketUrl: 'https://robu.in/?s=SimonK+30A+ESC',
       };
     case 'servo':
       return {
@@ -329,6 +409,9 @@ function createDefaultComponent(
         heightMm: 22,
         massG: 22,
         allowOverhang: true,
+        unitPriceInr: 499,
+        vendorName: 'Robu.in',
+        marketUrl: 'https://robu.in/?s=MG92B+Metal+Gear+Servo',
       };
     case 'payload':
       return {
@@ -388,6 +471,57 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
   historyPast: [],
   historyFuture: [],
   customTemplates: loadCustomTemplates(),
+  savedPresets: loadSavedPresets('guest'),
+  storageScope: 'guest',
+  bomDrawerOpen: false,
+
+  switchStorageScope: (scope) => {
+    activeStorageScope = scope;
+    const nextProject = loadInitialProject(scope);
+    const nextPresets = loadSavedPresets(scope);
+    const nextAnalysis = analyzeProject(nextProject);
+    set({
+      storageScope: scope,
+      project: nextProject,
+      analysis: nextAnalysis,
+      savedPresets: nextPresets,
+      selectedId: null,
+      selectedKind: null,
+      activePropMotorId: null,
+      chassisTool: 'edit',
+      chassisOpError: null,
+      historyPast: [],
+      historyFuture: [],
+    });
+    get().fitToFrame();
+  },
+
+  hydrateCloudPresets: (cloudPresets) => {
+    const state = get();
+    const byId = new Map<string, DroneProject>();
+    for (const p of state.savedPresets) byId.set(p.id, p);
+    for (const p of cloudPresets) byId.set(p.id, p);
+    const merged = [...byId.values()];
+    saveSavedPresets(merged);
+
+    const isDefaultUntouched =
+      state.project.id === 'preset-edhitha-y3-120' &&
+      state.historyPast.length === 0;
+    if (isDefaultUntouched && cloudPresets.length > 0) {
+      const latestCloud = cloudPresets[cloudPresets.length - 1];
+      const cloned = JSON.parse(JSON.stringify(latestCloud)) as DroneProject;
+      const nextAnalysis = analyzeProject(cloned);
+      saveProjectToStorage(cloned);
+      set({
+        savedPresets: merged,
+        project: cloned,
+        analysis: nextAnalysis,
+      });
+      get().fitToFrame();
+    } else {
+      set({ savedPresets: merged });
+    }
+  },
 
   loadPreset: (presetId) => {
     const nextProject = createPresetProject(presetId);
@@ -404,6 +538,47 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
       historyPast: pushHistory(state.historyPast, state.project),
       historyFuture: [],
     }));
+  },
+
+  createNewDesign: () => {
+    const nextProject: DroneProject = {
+      id: `custom-${Date.now().toString(36)}`,
+      name: 'New Design',
+      presetId: 'custom',
+      chassis: {
+        ...createDefaultChassisSpec(),
+        preset: 'custom',
+        vertices: [],
+        holes: [],
+      },
+      customMaterial: { ...DEFAULT_CUSTOM_MATERIAL },
+      frameWeightMode: 'calculated',
+      manualFrameMassG: null,
+      components: [],
+      arms: [],
+      annotations: [],
+      environment: {
+        altitudeAslM: 0,
+        ambientTempC: 15,
+        voltageSagPct: 0,
+        blockageDeratePct: 0,
+        batteryCellsS: 3,
+      },
+    };
+    const nextAnalysis = analyzeProject(nextProject);
+    saveProjectToStorage(nextProject);
+    set((state) => ({
+      project: nextProject,
+      analysis: nextAnalysis,
+      selectedId: null,
+      selectedKind: null,
+      activePropMotorId: null,
+      chassisTool: 'edit',
+      chassisOpError: null,
+      historyPast: pushHistory(state.historyPast, state.project),
+      historyFuture: [],
+    }));
+    get().fitToFrame();
   },
 
   selectPart: (id, kind) => {
@@ -773,6 +948,9 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
       lengthMm: newTemplate.lengthMm,
       heightMm: newTemplate.heightMm,
       massG: newTemplate.massG,
+      ...(newTemplate.unitPriceInr !== undefined
+        ? { unitPriceInr: newTemplate.unitPriceInr }
+        : {}),
     };
 
     const nextProject: DroneProject = {
@@ -815,6 +993,9 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
       lengthMm: tpl.lengthMm,
       heightMm: tpl.heightMm,
       massG: tpl.massG,
+      ...(tpl.unitPriceInr !== undefined
+        ? { unitPriceInr: tpl.unitPriceInr }
+        : {}),
     };
 
     const nextProject: DroneProject = {
@@ -1134,11 +1315,15 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
   applyChassisShape: (shapePoly) => {
     const state = get();
     const current = state.project.chassis ?? createDefaultChassisSpec();
+    const effectiveMode =
+      current.vertices.length === 0 && state.chassisBoolMode === 'add'
+        ? 'replace'
+        : state.chassisBoolMode;
     const res = applyChassisShapeOp(
       current.vertices,
       current.holes ?? [],
       shapePoly,
-      state.chassisBoolMode,
+      effectiveMode,
       current.symmetryLockX
     );
 
@@ -1163,6 +1348,8 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
     set({
       project: nextProject,
       analysis: nextAnalysis,
+      selectedId: state.selectedId ?? 'chassis',
+      selectedKind: state.selectedKind ?? 'chassis',
       chassisOpError: null,
       historyPast: pushHistory(state.historyPast, state.project),
       historyFuture: [],
@@ -1366,6 +1553,279 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
         ok: false,
         error: err instanceof Error ? err.message : 'Failed to parse JSON.',
       };
+    }
+  },
+
+  restoreSnapshot: (snapshot) => {
+    const state = get();
+    const nextAnalysis = analyzeProject(snapshot);
+    saveProjectToStorage(snapshot);
+    set({
+      project: snapshot,
+      analysis: nextAnalysis,
+      selectedId: null,
+      selectedKind: null,
+      activePropMotorId: null,
+      chassisTool: 'edit',
+      chassisOpError: null,
+      historyPast: pushHistory(state.historyPast, state.project),
+      historyFuture: [],
+    });
+    get().fitToFrame();
+  },
+
+  setBomDrawerOpen: (open) => set({ bomDrawerOpen: open }),
+
+  toggleBomDrawer: () =>
+    set((state) => ({ bomDrawerOpen: !state.bomDrawerOpen })),
+
+  setFrameCostPerKgInr: (costPerKgInr) => {
+    const state = get();
+    const sanitized =
+      costPerKgInr !== undefined && Number.isFinite(costPerKgInr)
+        ? Math.max(0, costPerKgInr)
+        : undefined;
+    const nextProject: DroneProject = {
+      ...state.project,
+      frameCostPerKgInr: sanitized,
+    };
+    saveProjectToStorage(nextProject);
+    set({
+      project: nextProject,
+      historyPast: pushHistory(state.historyPast, state.project),
+      historyFuture: [],
+    });
+  },
+
+  updateComponentMarketInfo: (componentId, patch, applyToSameName = false) => {
+    const state = get();
+    const target = state.project.components.find((c) => c.id === componentId);
+    if (!target) return;
+
+    const normalizedTargetName = target.name.trim().toLowerCase();
+    const sanitizedPrice =
+      patch.unitPriceInr === undefined
+        ? undefined
+        : patch.unitPriceInr === null
+          ? null
+          : Number.isFinite(patch.unitPriceInr)
+            ? Math.max(0, patch.unitPriceInr)
+            : null;
+
+    const nextComponents = state.project.components.map((c) => {
+      const matches =
+        c.id === componentId ||
+        (applyToSameName && c.name.trim().toLowerCase() === normalizedTargetName);
+      if (!matches) return c;
+      return {
+        ...c,
+        ...(patch.marketUrl !== undefined ? { marketUrl: patch.marketUrl } : {}),
+        ...(patch.vendorName !== undefined ? { vendorName: patch.vendorName } : {}),
+        ...(sanitizedPrice !== undefined ? { unitPriceInr: sanitizedPrice } : {}),
+      };
+    });
+
+    const nextProject: DroneProject = {
+      ...state.project,
+      components: nextComponents,
+    };
+    saveProjectToStorage(nextProject);
+    set({
+      project: nextProject,
+      historyPast: pushHistory(state.historyPast, state.project),
+      historyFuture: [],
+    });
+  },
+
+  setBatteryCellsS: (cellsS) => {
+    const state = get();
+    const clamped = Math.max(1, Math.min(24, Math.round(cellsS)));
+    const nextProject: DroneProject = {
+      ...state.project,
+      environment: {
+        ...state.project.environment,
+        batteryCellsS: clamped,
+      },
+    };
+    const nextAnalysis = analyzeProject(nextProject);
+    saveProjectToStorage(nextProject);
+    set({
+      project: nextProject,
+      analysis: nextAnalysis,
+      historyPast: pushHistory(state.historyPast, state.project),
+      historyFuture: [],
+    });
+  },
+
+  updateMotorVibrationConfig: (motorId, patch, applyToAllKv = false) => {
+    const state = get();
+    const nextComponents = state.project.components.map((c) => {
+      if (c.category !== 'motor') return c;
+      const isTarget = c.id === motorId;
+      if (!isTarget && !applyToAllKv) return c;
+      const nextPatch: Partial<DroneComponent> = {};
+      if (patch.kv !== undefined && Number.isFinite(patch.kv) && patch.kv > 0) {
+        nextPatch.kv = Math.round(patch.kv);
+      }
+      if (isTarget && patch.hoverRpmOverride !== undefined) {
+        nextPatch.hoverRpmOverride =
+          patch.hoverRpmOverride !== null &&
+          Number.isFinite(patch.hoverRpmOverride) &&
+          patch.hoverRpmOverride > 0
+            ? Math.round(patch.hoverRpmOverride)
+            : null;
+      }
+      return { ...c, ...nextPatch };
+    });
+    const nextProject: DroneProject = {
+      ...state.project,
+      components: nextComponents,
+    };
+    const nextAnalysis = analyzeProject(nextProject);
+    saveProjectToStorage(nextProject);
+    set({
+      project: nextProject,
+      analysis: nextAnalysis,
+      historyPast: pushHistory(state.historyPast, state.project),
+      historyFuture: [],
+    });
+  },
+
+  saveProjectAsPreset: (name) => {
+    const state = get();
+    const user = useAuthStore.getState().user;
+    const trimmedName = (name ?? state.project.name).trim() || 'Saved Preset';
+    const isUpdatingExisting =
+      (state.project.id.startsWith('user-preset-') ||
+        state.project.id.startsWith('preset:')) &&
+      state.savedPresets.some((p) => p.id === state.project.id) &&
+      trimmedName === state.project.name;
+
+    const presetIdKey = isUpdatingExisting
+      ? state.project.id
+      : user
+        ? buildCloudPresetId(user.id, trimmedName)
+        : `user-preset-${Date.now().toString(36)}`;
+
+    const cloned: DroneProject = JSON.parse(
+      JSON.stringify({
+        ...state.project,
+        id: presetIdKey,
+        name: trimmedName,
+        presetId: 'custom',
+      })
+    ) as DroneProject;
+
+    const nextPresets = isUpdatingExisting
+      ? state.savedPresets.map((p) => (p.id === presetIdKey ? cloned : p))
+      : state.savedPresets.some((p) => p.id === presetIdKey)
+        ? state.savedPresets.map((p) => (p.id === presetIdKey ? cloned : p))
+        : [...state.savedPresets, cloned];
+
+    saveSavedPresets(nextPresets);
+    saveProjectToStorage(cloned);
+
+    set({
+      project: cloned,
+      savedPresets: nextPresets,
+    });
+
+    if (supabase && user) {
+      useAuthStore.getState().setSyncStatus('syncing');
+      const nowIso = new Date().toISOString();
+      const row = serializeDesignIterationRow(
+        {
+          id: presetIdKey,
+          projectId: cloned.id,
+          versionTag: 'PROJECT',
+          title: trimmedName,
+          notes: 'Saved Project Preset',
+          parentIterationId: null,
+          createdAt: nowIso,
+          snapshot: cloned,
+          metrics: extractIterationMetrics(cloned, state.analysis),
+        },
+        user.id
+      );
+      void Promise.resolve(
+        supabase.from('design_iterations').upsert(row, { onConflict: 'id' })
+      )
+        .then(({ error }) => {
+          if (error) {
+            console.error('[AeroGrid Sync]', error);
+            useAuthStore.getState().setSyncStatus('error', error.message);
+          } else {
+            useAuthStore.getState().setSyncStatus('synced', null);
+          }
+        })
+        .catch((err) => {
+          console.error('[AeroGrid Sync]', err);
+          useAuthStore
+            .getState()
+            .setSyncStatus(
+              'error',
+              err instanceof Error ? err.message : 'Failed to sync preset'
+            );
+        });
+    }
+
+    return cloned;
+  },
+
+  loadSavedPreset: (id) => {
+    const state = get();
+    const found = state.savedPresets.find((p) => p.id === id);
+    if (!found) return;
+    const cloned = JSON.parse(JSON.stringify(found)) as DroneProject;
+    const nextAnalysis = analyzeProject(cloned);
+    saveProjectToStorage(cloned);
+    set({
+      project: cloned,
+      analysis: nextAnalysis,
+      selectedId: null,
+      selectedKind: null,
+      activePropMotorId: null,
+      chassisTool: 'edit',
+      chassisOpError: null,
+      historyPast: pushHistory(state.historyPast, state.project),
+      historyFuture: [],
+    });
+    get().fitToFrame();
+  },
+
+  deleteSavedPreset: (id) => {
+    const state = get();
+    const nextPresets = state.savedPresets.filter((p) => p.id !== id);
+    saveSavedPresets(nextPresets);
+    set({ savedPresets: nextPresets });
+
+    const user = useAuthStore.getState().user;
+    if (supabase && user) {
+      useAuthStore.getState().setSyncStatus('syncing');
+      void Promise.resolve(
+        supabase
+          .from('design_iterations')
+          .delete()
+          .eq('id', id)
+          .eq('user_id', user.id)
+      )
+        .then(({ error }) => {
+          if (error) {
+            console.error('[AeroGrid Sync]', error);
+            useAuthStore.getState().setSyncStatus('error', error.message);
+          } else {
+            useAuthStore.getState().setSyncStatus('synced', null);
+          }
+        })
+        .catch((err) => {
+          console.error('[AeroGrid Sync]', err);
+          useAuthStore
+            .getState()
+            .setSyncStatus(
+              'error',
+              err instanceof Error ? err.message : 'Failed to delete preset'
+            );
+        });
     }
   },
 }));

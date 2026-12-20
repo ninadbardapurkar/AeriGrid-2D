@@ -4,6 +4,7 @@ import {
   intersectRayWithPolygon,
 } from './chassis';
 import { resolveMaterialsMap } from './presets';
+import { analyzeProjectVibration, ArmVibrationInput } from './vibration';
 import {
   AnalysisSnapshot,
   ArmAnalysis,
@@ -388,6 +389,7 @@ export function analyzeProject(project: DroneProject): AnalysisSnapshot {
 
   // Cantilever bending stress using real unsupported arm length L_eff from hub exit point
   let minSafetyFactor: number | null = project.arms.length === 0 ? Infinity : null;
+  const vibrationArmInputs: ArmVibrationInput[] = [];
   const armAnalyses: ArmAnalysis[] = project.arms.map((arm) => {
     const info = armMassMap.get(arm.id) ?? { lengthMm: 0, massG: 0 };
     const mat = materials[arm.material] ?? materials.CF_TUBE;
@@ -401,6 +403,16 @@ export function analyzeProject(project: DroneProject): AnalysisSnapshot {
       { x: arm.endX, y: arm.endY },
       chassisVertices
     );
+    vibrationArmInputs.push({
+      armId: arm.id,
+      name: arm.name,
+      motorId: arm.motorId,
+      lengthMm: info.lengthMm,
+      unsupportedLengthMm: exit.unsupportedLengthMm,
+      areaMomentOfInertiaMm4: cs.momentOfInertiaMm4,
+      youngsModulusGpa: mat.youngsModulusGPa,
+      massG: info.massG,
+    });
     const L = Math.max(1, exit.unsupportedLengthMm);
     const bendingMomentNmm = tipForceN * L;
     // sigma = M * c / I (N*mm * mm / mm^4 = N/mm^2 = MPa)
@@ -444,6 +456,13 @@ export function analyzeProject(project: DroneProject): AnalysisSnapshot {
     minSafetyFactor = 99.9;
   }
 
+  const vibration = analyzeProjectVibration({
+    project,
+    armInputs: vibrationArmInputs,
+    hoverThrottlePct,
+    unstableHover,
+  });
+
   return {
     auwG,
     frameMassG,
@@ -461,5 +480,6 @@ export function analyzeProject(project: DroneProject): AnalysisSnapshot {
     propClips,
     armAnalyses,
     minSafetyFactor,
+    vibration,
   };
 }

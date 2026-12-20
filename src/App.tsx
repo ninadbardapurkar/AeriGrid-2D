@@ -7,13 +7,53 @@ import { PropPopover } from './components/PropPopover';
 import { StressLegend } from './components/StressLegend';
 import { ControlRail } from './components/ControlRail';
 import { BootScreen } from './components/BootScreen';
+import { DashboardPage } from './components/DashboardPage';
+import { LoginPage } from './components/LoginPage';
+import { ProUpgradeModal } from './components/ProUpgradeModal';
+import { useRoute } from './hooks/useRoute';
+import { useAuthStore } from './store/useAuthStore';
 import { useProjectStore } from './store/useProjectStore';
 
+const BOOT_SEEN_KEY = 'aerogrid_boot_seen_v1';
+
+function hasSeenBootScreen(): boolean {
+  try {
+    return (
+      typeof window !== 'undefined' &&
+      window.sessionStorage.getItem(BOOT_SEEN_KEY) === '1'
+    );
+  } catch {
+    return false;
+  }
+}
+
+function markBootScreenSeen(): void {
+  try {
+    if (typeof window !== 'undefined') {
+      window.sessionStorage.setItem(BOOT_SEEN_KEY, '1');
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export function App() {
-  const [bootDone, setBootDone] = useState(false);
+  const { route, navigate } = useRoute();
+  const [bootDone, setBootDone] = useState<boolean>(hasSeenBootScreen);
   const sideViewOpen = useProjectStore((s) => s.sideViewOpen);
+  const upgradeModalOpen = useAuthStore((s) => s.upgradeModalOpen);
+  const closeUpgradeModal = useAuthStore((s) => s.closeUpgradeModal);
+  const setReturnRouteAfterLogin = useAuthStore(
+    (s) => s.setReturnRouteAfterLogin
+  );
 
   useEffect(() => {
+    void useAuthStore.getState().initAuth();
+  }, []);
+
+  useEffect(() => {
+    if (route !== '/studio') return;
+
     const handleKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName;
@@ -69,7 +109,36 @@ export function App() {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, []);
+  }, [route]);
+
+  const handleBootComplete = () => {
+    markBootScreenSeen();
+    setBootDone(true);
+  };
+
+  if (route === '/login') {
+    return (
+      <LoginPage
+        onBack={() => navigate('/')}
+        onSuccess={(target) => navigate(target)}
+      />
+    );
+  }
+
+  if (route === '/') {
+    return (
+      <>
+        <DashboardPage
+          onLaunchStudio={() => navigate('/studio')}
+          onOpenLogin={() => {
+            setReturnRouteAfterLogin('/');
+            navigate('/login');
+          }}
+        />
+        {!bootDone && <BootScreen onComplete={handleBootComplete} />}
+      </>
+    );
+  }
 
   return (
     <div className="grid grid-cols-[1fr_clamp(336px,25vw,400px)] h-screen overflow-hidden bg-white text-black">
@@ -82,7 +151,7 @@ export function App() {
           <TopDownCanvas />
           <ChassisSketchBar />
           <PropPopover />
-          <ViewportPills />
+          <ViewportPills onReturnDashboard={() => navigate('/')} />
           <StressLegend />
         </div>
 
@@ -98,7 +167,15 @@ export function App() {
         <ControlRail />
       </aside>
 
-      {!bootDone && <BootScreen onComplete={() => setBootDone(true)} />}
+      {!bootDone && <BootScreen onComplete={handleBootComplete} />}
+      <ProUpgradeModal
+        open={upgradeModalOpen}
+        onClose={closeUpgradeModal}
+        onGoToLogin={() => {
+          setReturnRouteAfterLogin('/studio');
+          navigate('/login');
+        }}
+      />
     </div>
   );
 }

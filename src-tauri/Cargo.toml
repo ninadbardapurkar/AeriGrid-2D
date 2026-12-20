@@ -1,0 +1,18 @@
+[package]
+name = "aerogrid-2d"
+version = "1.0.0"
+description = "Monochrome browser & desktop CAD + physics studio for UAV frame engineering"
+authors = ["AeroGrid"]
+edition = "2021"
+
+[lib]
+name = "aerogrid_2d_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

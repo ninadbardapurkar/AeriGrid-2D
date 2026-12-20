@@ -11,13 +11,18 @@ export const AlertBanner: React.FC = () => {
   const overhangCount = analysis.chassis.overhangIds.length;
   const hasOverhang = overhangCount > 0;
   const hasSelfIntersection = analysis.chassis.isSelfIntersecting;
+  const resonanceArm = analysis.vibration.arms.find(
+    (a) => a.status === 'RESONANCE'
+  );
+  const hasResonance = analysis.vibration.worstStatus === 'RESONANCE';
 
   if (
     !hasPropClip &&
     !hasLowSf &&
     !hasUnstableHover &&
     !hasOverhang &&
-    !hasSelfIntersection
+    !hasSelfIntersection &&
+    !hasResonance
   ) {
     return null;
   }
@@ -54,6 +59,11 @@ export const AlertBanner: React.FC = () => {
       {hasUnstableHover && (
         <span className="bg-black text-white font-mono text-[10px] font-semibold uppercase tracking-wider px-1.5 py-0.5 tabular-nums">
           UNSTABLE HOVER
+        </span>
+      )}
+      {hasResonance && (
+        <span className="bg-black text-white font-mono text-[10px] font-semibold uppercase tracking-wider px-1.5 py-0.5 tabular-nums">
+          VIBRATION: {resonanceArm ? resonanceArm.name.toUpperCase() : 'ARM'} f_n NEAR HOVER 1P/BPF — STIFFEN ARM OR CHANGE MATERIAL
         </span>
       )}
     </div>

@@ -245,7 +245,7 @@ export const TopDownCanvas: React.FC = () => {
         return;
       }
 
-      if (selectedKind === 'chassis' && chassisTool !== 'edit') {
+      if (chassisTool !== 'edit') {
         const sk = sketchRef.current;
         if (e.key === 'Escape') {
           e.preventDefault();
@@ -351,7 +351,7 @@ export const TopDownCanvas: React.FC = () => {
     });
     // Layer 6.5: Interactive Chassis Sketch Preview + Mirrored Ghost + Dimension Badge
     const sk = sketchRef.current;
-    if (selectedKind === 'chassis' && chassisTool !== 'edit' && sk.kind !== 'idle') {
+    if (chassisTool !== 'edit' && sk.kind !== 'idle') {
       const drawPolyPreview = (pts: Point2D[], dashed: boolean) => {
         if (pts.length < 2) return;
         ctx.save();
@@ -449,7 +449,7 @@ export const TopDownCanvas: React.FC = () => {
     const isActivelyDraggingOrSketching =
       interactionRef.current.mode === 'drag-component' ||
       interactionRef.current.mode === 'drag-vertex' ||
-      (selectedKind === 'chassis' && chassisTool !== 'edit');
+      chassisTool !== 'edit';
     if (isActivelyDraggingOrSketching && hoverSnappedPtRef.current) {
       const sp = worldToScreen(
         hoverSnappedPtRef.current.x,
@@ -679,7 +679,7 @@ export const TopDownCanvas: React.FC = () => {
     if (e.button !== 0) return;
 
     // Interactive Chassis Sketching Mode (RECT / CIRCLE / POLY)
-    if (selectedKind === 'chassis' && chassisTool !== 'edit') {
+    if (chassisTool !== 'edit') {
       const activeSnap = useProjectStore.getState().gridSnapMm;
       const worldPt = screenToWorld(sx, sy, width, height, camera);
       const wx = snapValue(worldPt.x, activeSnap);
@@ -908,8 +908,22 @@ export const TopDownCanvas: React.FC = () => {
       }
     }
 
-    // 5. Empty space clears selection
+    // 5. Empty space clears selection and begins canvas pan on drag
     selectPart(null, null);
+    if (e.button === 0) {
+      interactionRef.current = {
+        mode: 'pan',
+        startClientX: e.clientX,
+        startClientY: e.clientY,
+        startPanX: camera.panX,
+        startPanY: camera.panY,
+      };
+      try {
+        canvas.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore if pointer capture is unavailable
+      }
+    }
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -940,7 +954,7 @@ export const TopDownCanvas: React.FC = () => {
     setCursorWorld(snappedCursor);
 
     // Interactive Chassis Sketching Preview
-    if (selectedKind === 'chassis' && chassisTool !== 'edit') {
+    if (chassisTool !== 'edit') {
       const wx = snappedCursor.x;
       const wy = snappedCursor.y;
       const sk = sketchRef.current;
@@ -1052,7 +1066,7 @@ export const TopDownCanvas: React.FC = () => {
       canvas.releasePointerCapture(e.pointerId);
     }
 
-    if (selectedKind === 'chassis' && chassisTool !== 'edit') {
+    if (chassisTool !== 'edit') {
       const sk = sketchRef.current;
       if (sk.kind === 'rect') {
         const poly = buildRectPoly(sk.x1, sk.y1, sk.x2, sk.y2);
@@ -1081,7 +1095,7 @@ export const TopDownCanvas: React.FC = () => {
       ? cursorMode
       : spacePressed
         ? 'grab'
-        : selectedKind === 'chassis' && chassisTool !== 'edit'
+        : chassisTool !== 'edit'
           ? 'crosshair'
           : 'default';
 
@@ -1125,7 +1139,7 @@ export const TopDownCanvas: React.FC = () => {
       }
     }
 
-    if (selectedKind === 'chassis' && chassisTool === 'poly') {
+    if (chassisTool === 'poly') {
       const sk = sketchRef.current;
       if (sk.kind === 'poly' && sk.points.length >= 3) {
         applyChassisShape(sk.points);

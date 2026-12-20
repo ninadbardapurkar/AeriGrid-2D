@@ -25,6 +25,7 @@ export interface CustomPartTemplate {
   heightMm: number;
   massG: number;
   allowOverhang: boolean;
+  unitPriceInr?: number | null;
 }
 
 export type SpinDirection = 'CW' | 'CCW';
@@ -114,12 +115,18 @@ export interface DroneComponent {
   propBlades?: 2 | 3;
   propAngleDeg?: number;
   spinDirection?: SpinDirection;
+  kv?: number;
+  hoverRpmOverride?: number | null;
   /** Prevents dragging / coordinate edits when true */
   locked?: boolean;
   /** Custom component metadata */
   customRole?: CustomRole;
   workNote?: string;
   allowOverhang?: boolean;
+  /** Optional Indian market & sourcing metadata */
+  marketUrl?: string;
+  vendorName?: string;
+  unitPriceInr?: number | null;
 }
 
 export interface FrameArm {
@@ -145,6 +152,7 @@ export interface EnvironmentConfig {
   ambientTempC?: number;
   voltageSagPct: number;
   blockageDeratePct: number;
+  batteryCellsS?: number;
 }
 
 export type AnnotationArrowStyle = 'arrow' | 'dot';
@@ -172,6 +180,7 @@ export interface DroneProject {
   customMaterial?: CustomMaterialSpec;
   frameWeightMode?: FrameWeightMode;
   manualFrameMassG?: number | null;
+  frameCostPerKgInr?: number;
   components: DroneComponent[];
   arms: FrameArm[];
   annotations?: AnnotationCallout[];
@@ -226,6 +235,33 @@ export interface ChassisAnalysis {
   overhangIds: string[];
 }
 
+export type VibrationStatus = 'CLEAR' | 'CAUTION' | 'RESONANCE' | 'UNSPECIFIED';
+
+export interface ArmVibrationResult {
+  armId: string;
+  name: string;
+  motorId: string | null;
+  motorName: string | null;
+  effectiveLengthMm: number;
+  areaMomentOfInertiaMm4: number;
+  youngsModulusGpa: number | null;
+  effectiveTipMassG: number;
+  naturalFreqHz: number | null;
+  onePHoverHz: number | null;
+  onePMaxHz: number | null;
+  bpfHoverHz: number | null;
+  bpfMaxHz: number | null;
+  minHoverSepPct: number | null;
+  status: VibrationStatus;
+}
+
+export interface VibrationSummary {
+  arms: ArmVibrationResult[];
+  worstStatus: VibrationStatus;
+  lowestNaturalFreqHz: number | null;
+  recommendedNotchHz: number | null;
+}
+
 export interface AnalysisSnapshot {
   auwG: number;
   frameMassG: number;
@@ -243,4 +279,32 @@ export interface AnalysisSnapshot {
   propClips: PropClip[];
   armAnalyses: ArmAnalysis[];
   minSafetyFactor: number | null;
+  vibration: VibrationSummary;
+}
+
+export type ProjectState = DroneProject;
+
+export interface IterationMetrics {
+  auwG: number;
+  frameMassG: number;
+  comCotMm: number;
+  twRatio: number;
+  minSf: number | null;
+  propClipCount: number;
+  overhangCount: number;
+  componentCount: number;
+  chassisVertexCount: number;
+  chassisCutoutCount: number;
+}
+
+export interface DesignIteration {
+  id: string;
+  projectId: string;
+  versionTag: string;
+  title: string;
+  notes: string;
+  parentIterationId: string | null;
+  createdAt: string;
+  snapshot: ProjectState;
+  metrics: IterationMetrics;
 }

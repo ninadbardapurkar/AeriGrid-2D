@@ -251,3 +251,174 @@
     opacity: 0 !important;
   }
 }
+
+/* Dashboard Stage 2 scoped Swiss typography & Mark 42 letter assembly */
+.dashboard-matrix {
+  font-family: 'Ubuntu', 'Instrument Sans', sans-serif;
+}
+
+.dashboard-display {
+  font-family: 'Space Grotesk', sans-serif;
+}
+
+.dashboard-mono {
+  font-family: 'Space Mono', 'JetBrains Mono', monospace;
+}
+
+@keyframes assemble-char-snap {
+  0% {
+    opacity: 0;
+    transform: translate3d(var(--char-dx, 0px), var(--char-dy, 0px), 0);
+  }
+  75% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes assemble-char-flash {
+  0%,
+  70% {
+    background-color: transparent;
+    color: inherit;
+  }
+  76%,
+  92% {
+    background-color: #000000;
+    color: #ffffff;
+  }
+  100% {
+    background-color: transparent;
+    color: inherit;
+  }
+}
+
+.assemble-char {
+  display: inline-block;
+  animation:
+    assemble-char-snap 320ms cubic-bezier(0.16, 1, 0.3, 1) var(--char-delay, 0ms) both,
+    assemble-char-flash 420ms steps(1, end) var(--char-delay, 0ms) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .assemble-char {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+    background-color: transparent !important;
+    color: inherit !important;
+  }
+}
+
+/* Sprint 2.2 Interactive Beginner Guide CAD animations */
+@keyframes guide-draw-line {
+  from {
+    stroke-dashoffset: 360;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes guide-pop-in {
+  0% {
+    opacity: 0;
+    transform: scale(0.72);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes guide-slide-x {
+  0% {
+    transform: translateX(-34px);
+  }
+  100% {
+    transform: translateX(0px);
+  }
+}
+
+@keyframes guide-flex-arm {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+
+@keyframes guide-shift-fn {
+  0% {
+    transform: translateX(-54px);
+  }
+  100% {
+    transform: translateX(0px);
+  }
+}
+
+@keyframes guide-card-lock {
+  0% {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0px);
+  }
+}
+
+.guide-draw {
+  stroke-dasharray: 360;
+  animation: guide-draw-line 700ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.guide-pop {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: guide-pop-in 480ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.guide-slide-x {
+  animation: guide-slide-x 950ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.guide-flex {
+  animation: guide-flex-arm 1.4s ease-in-out infinite;
+}
+
+.guide-shift-fn {
+  animation: guide-shift-fn 900ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.guide-card-1 {
+  animation: guide-card-lock 420ms cubic-bezier(0.16, 1, 0.3, 1) 80ms both;
+}
+.guide-card-2 {
+  animation: guide-card-lock 420ms cubic-bezier(0.16, 1, 0.3, 1) 240ms both;
+}
+.guide-card-3 {
+  animation: guide-card-lock 420ms cubic-bezier(0.16, 1, 0.3, 1) 400ms both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .guide-draw,
+  .guide-pop,
+  .guide-slide-x,
+  .guide-flex,
+  .guide-shift-fn,
+  .guide-card-1,
+  .guide-card-2,
+  .guide-card-3 {
+    animation: none !important;
+    stroke-dashoffset: 0 !important;
+    opacity: 1 !important;
+    transform: none !important;
+  }
+}

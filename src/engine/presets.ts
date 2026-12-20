@@ -14,6 +14,14 @@ export const DEFAULT_CUSTOM_MATERIAL: CustomMaterialSpec = {
   youngsModulusGpa: 2.8,
 };
 
+export const DEFAULT_FRAME_COST_PER_KG_INR: Record<MaterialId, number> = {
+  PLA: 1000,
+  PETG: 1200,
+  CF_TUBE: 6500,
+  AL_6061: 1800,
+  CUSTOM: 1500,
+};
+
 export const MATERIALS: Record<MaterialId, MaterialSpec> = {
   PLA: {
     id: 'PLA',
@@ -82,7 +90,7 @@ export function createPresetProject(presetId: PresetId): DroneProject {
   if (presetId === 'edhitha-y3-120') {
     return {
       id: 'preset-edhitha-y3-120',
-      name: 'Edhitha Y3-120 (800g Target)',
+      name: 'Demo Design Y3-120 (800g Target)',
       presetId: 'edhitha-y3-120',
       chassis: {
         preset: 'custom',
@@ -130,6 +138,7 @@ export function createPresetProject(presetId: PresetId): DroneProject {
         ambientTempC: 15,
         voltageSagPct: 0,
         blockageDeratePct: 0,
+        batteryCellsS: 3,
       },
       arms: [
         {
@@ -185,6 +194,10 @@ export function createPresetProject(presetId: PresetId): DroneProject {
           peakThrustG: 800,
           propDiameterMm: 254,
           spinDirection: 'CW',
+          kv: 1000,
+          unitPriceInr: 460,
+          vendorName: 'Robu.in',
+          marketUrl: 'https://robu.in/?s=A2212+1000KV+Brushless+Motor',
         },
         {
           id: 'm-fr',
@@ -201,6 +214,10 @@ export function createPresetProject(presetId: PresetId): DroneProject {
           peakThrustG: 800,
           propDiameterMm: 254,
           spinDirection: 'CCW',
+          kv: 1000,
+          unitPriceInr: 460,
+          vendorName: 'Robu.in',
+          marketUrl: 'https://robu.in/?s=A2212+1000KV+Brushless+Motor',
         },
         {
           id: 'm-rear',
@@ -217,6 +234,10 @@ export function createPresetProject(presetId: PresetId): DroneProject {
           peakThrustG: 800,
           propDiameterMm: 254,
           spinDirection: 'CCW',
+          kv: 1000,
+          unitPriceInr: 460,
+          vendorName: 'Robu.in',
+          marketUrl: 'https://robu.in/?s=A2212+1000KV+Brushless+Motor',
         },
         {
           id: 'fc-1',
@@ -231,6 +252,9 @@ export function createPresetProject(presetId: PresetId): DroneProject {
           heightMm: 15.5,
           massG: 38,
           allowOverhang: false,
+          unitPriceInr: 5500,
+          vendorName: 'Robu.in',
+          marketUrl: 'https://robu.in/?s=Pixhawk+2.4.8+Flight+Controller',
         },
         {
           id: 'bat-1',
@@ -245,6 +269,9 @@ export function createPresetProject(presetId: PresetId): DroneProject {
           heightMm: 24,
           massG: 180,
           allowOverhang: false,
+          unitPriceInr: 1620,
+          vendorName: 'Robu.in',
+          marketUrl: 'https://robu.in/?s=2200mAh+3S+LiPo+Battery',
         },
         {
           id: 'esc-fl',
@@ -259,6 +286,9 @@ export function createPresetProject(presetId: PresetId): DroneProject {
           heightMm: 8,
           massG: 25,
           allowOverhang: false,
+          unitPriceInr: 360,
+          vendorName: 'Robu.in',
+          marketUrl: 'https://robu.in/?s=SimonK+30A+ESC',
         },
         {
           id: 'esc-fr',
@@ -273,6 +303,9 @@ export function createPresetProject(presetId: PresetId): DroneProject {
           heightMm: 8,
           massG: 25,
           allowOverhang: false,
+          unitPriceInr: 360,
+          vendorName: 'Robu.in',
+          marketUrl: 'https://robu.in/?s=SimonK+30A+ESC',
         },
         {
           id: 'esc-rear',
@@ -287,6 +320,9 @@ export function createPresetProject(presetId: PresetId): DroneProject {
           heightMm: 8,
           massG: 25,
           allowOverhang: false,
+          unitPriceInr: 360,
+          vendorName: 'Robu.in',
+          marketUrl: 'https://robu.in/?s=SimonK+30A+ESC',
         },
         {
           id: 'srv-1',
@@ -301,6 +337,9 @@ export function createPresetProject(presetId: PresetId): DroneProject {
           heightMm: 27,
           massG: 28,
           allowOverhang: true,
+          unitPriceInr: 499,
+          vendorName: 'Robu.in',
+          marketUrl: 'https://robu.in/?s=MG92B+Metal+Gear+Servo',
         },
       ],
     };
@@ -647,6 +686,7 @@ export function createPresetProject(presetId: PresetId): DroneProject {
       altitudeAslM: 0,
       voltageSagPct: 6,
       blockageDeratePct: 3,
+      batteryCellsS: 4,
     },
     arms: [
       {
@@ -714,6 +754,7 @@ export function createPresetProject(presetId: PresetId): DroneProject {
         peakThrustG: 1250,
         propDiameterMm: 254,
         spinDirection: 'CW',
+        kv: 920,
       },
       {
         id: 'm-fr',
@@ -730,6 +771,7 @@ export function createPresetProject(presetId: PresetId): DroneProject {
         peakThrustG: 1250,
         propDiameterMm: 254,
         spinDirection: 'CCW',
+        kv: 920,
       },
       {
         id: 'm-rl',
@@ -746,6 +788,7 @@ export function createPresetProject(presetId: PresetId): DroneProject {
         peakThrustG: 1250,
         propDiameterMm: 254,
         spinDirection: 'CCW',
+        kv: 920,
       },
       {
         id: 'm-rr',
@@ -762,6 +805,7 @@ export function createPresetProject(presetId: PresetId): DroneProject {
         peakThrustG: 1250,
         propDiameterMm: 254,
         spinDirection: 'CW',
+        kv: 920,
       },
       {
         id: 'fc-1',

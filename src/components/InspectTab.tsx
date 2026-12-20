@@ -1,6 +1,7 @@
 import React from 'react';
 import { Lock, Unlock, Trash2 } from 'lucide-react';
 import { ChassisPreset, CustomRole, SpinDirection } from '../engine/types';
+import { sanitizeMarketUrl } from '../engine/bom';
 import { useProjectStore } from '../store/useProjectStore';
 import { FrameMassMaterialPanel } from './FrameMassMaterialPanel';
 
@@ -65,6 +66,12 @@ export const InspectTab: React.FC = () => {
   const deleteAnnotation = useProjectStore((s) => s.deleteAnnotation);
   const setMotorPropDiameter = useProjectStore((s) => s.setMotorPropDiameter);
   const updateMotorPropConfig = useProjectStore((s) => s.updateMotorPropConfig);
+  const updateMotorVibrationConfig = useProjectStore(
+    (s) => s.updateMotorVibrationConfig
+  );
+  const updateComponentMarketInfo = useProjectStore(
+    (s) => s.updateComponentMarketInfo
+  );
 
   const selectedComponent =
     selectedKind === 'component'
@@ -828,6 +835,53 @@ export const InspectTab: React.FC = () => {
               APPLY DIAMETER TO ALL MOTORS
             </button>
 
+            <div className="grid grid-cols-2 gap-2 pt-1">
+              <NumericInput
+                label="Motor KV"
+                unit="RPM/V"
+                min={50}
+                step={50}
+                value={comp.kv ?? 1000}
+                onChange={(v) =>
+                  updateMotorVibrationConfig(comp.id, { kv: v }, false)
+                }
+              />
+              <label className="block">
+                <span className="mb-0.5 flex items-center justify-between font-mono text-[10px] uppercase tracking-wider text-black/70">
+                  <span>HOVER RPM</span>
+                  <span>TACH</span>
+                </span>
+                <input
+                  type="number"
+                  min={0}
+                  step={100}
+                  placeholder="AUTO"
+                  value={
+                    comp.hoverRpmOverride !== undefined &&
+                    comp.hoverRpmOverride !== null
+                      ? comp.hoverRpmOverride
+                      : ''
+                  }
+                  onChange={(e) => {
+                    const raw = e.target.value.trim();
+                    if (raw === '') {
+                      updateMotorVibrationConfig(comp.id, {
+                        hoverRpmOverride: null,
+                      });
+                      return;
+                    }
+                    const parsed = parseFloat(raw);
+                    if (!Number.isNaN(parsed)) {
+                      updateMotorVibrationConfig(comp.id, {
+                        hoverRpmOverride: parsed > 0 ? parsed : null,
+                      });
+                    }
+                  }}
+                  className="w-full border border-black bg-white px-2 py-1 font-mono text-xs tabular-nums text-black placeholder:text-black/40 focus:outline-none focus:ring-1 focus:ring-black"
+                />
+              </label>
+            </div>
+
             {linkedArm && (
               <button
                 type="button"
@@ -839,6 +893,137 @@ export const InspectTab: React.FC = () => {
             )}
           </div>
         )}
+
+        {/* Market / Sourcing */}
+        <div className="border-t border-black pt-3 space-y-2">
+          <div className="font-mono text-[10px] font-bold uppercase tracking-wider">
+            MARKET / SOURCING
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <label className="block">
+              <span className="mb-0.5 flex items-center justify-between font-mono text-[10px] uppercase tracking-wider text-black/70">
+                <span>EST. PRICE</span>
+                <span>₹</span>
+              </span>
+              <input
+                type="number"
+                min={0}
+                step={1}
+                value={
+                  comp.unitPriceInr !== undefined && comp.unitPriceInr !== null
+                    ? comp.unitPriceInr
+                    : ''
+                }
+                placeholder="N/A"
+                onChange={(e) => {
+                  const raw = e.target.value.trim();
+                  if (raw === '') {
+                    updateComponentMarketInfo(comp.id, { unitPriceInr: null });
+                    return;
+                  }
+                  const parsed = parseFloat(raw);
+                  if (!Number.isNaN(parsed)) {
+                    updateComponentMarketInfo(comp.id, {
+                      unitPriceInr: Math.max(0, parsed),
+                    });
+                  }
+                }}
+                className="w-full border border-black bg-white px-2 py-1 font-mono text-xs tabular-nums text-black placeholder:text-black/40 focus:outline-none focus:ring-1 focus:ring-black"
+              />
+            </label>
+            <label className="block">
+              <span className="mb-0.5 block font-mono text-[10px] uppercase tracking-wider text-black/70">
+                VENDOR
+              </span>
+              <input
+                type="text"
+                value={comp.vendorName ?? ''}
+                placeholder="Robu.in / FlyRobo"
+                onChange={(e) =>
+                  updateComponentMarketInfo(comp.id, {
+                    vendorName: e.target.value,
+                  })
+                }
+                className="w-full border border-black bg-white px-2 py-1 font-mono text-xs text-black placeholder:text-black/40 focus:outline-none focus:ring-1 focus:ring-black"
+              />
+            </label>
+          </div>
+
+          <label className="block">
+            <span className="mb-0.5 block font-mono text-[10px] uppercase tracking-wider text-black/70">
+              MARKET LINK (URL)
+            </span>
+            <input
+              type="url"
+              value={comp.marketUrl ?? ''}
+              placeholder="https://robu.in/..."
+              onChange={(e) =>
+                updateComponentMarketInfo(comp.id, {
+                  marketUrl: e.target.value,
+                })
+              }
+              className="w-full border border-black bg-white px-2 py-1 font-mono text-[11px] text-black placeholder:text-black/40 focus:outline-none focus:ring-1 focus:ring-black"
+            />
+          </label>
+
+          {(() => {
+            const rawUrl = (comp.marketUrl ?? '').trim();
+            const safeUrl = sanitizeMarketUrl(rawUrl);
+            const hasInvalidUrl = rawUrl.length > 0 && safeUrl === null;
+            const matchingCount = project.components.filter(
+              (c) =>
+                c.name.trim().toLowerCase() === comp.name.trim().toLowerCase()
+            ).length;
+
+            return (
+              <div className="space-y-1.5">
+                {hasInvalidUrl && (
+                  <div className="border border-black bg-black px-2 py-1 font-mono text-[9.5px] uppercase tracking-wider text-white">
+                    INVALID URL — MUST START WITH HTTP:// OR HTTPS://
+                  </div>
+                )}
+
+                {safeUrl ? (
+                  <a
+                    href={safeUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="block w-full border border-black bg-white py-1.5 text-center font-mono text-[10px] font-semibold uppercase tracking-wider text-black hover:bg-black hover:text-white"
+                  >
+                    [ OPEN LINK ↗ ]
+                  </a>
+                ) : (
+                  <span
+                    aria-disabled="true"
+                    className="block w-full border border-black/30 bg-white py-1.5 text-center font-mono text-[10px] font-semibold uppercase tracking-wider text-black/35 cursor-not-allowed"
+                  >
+                    [ OPEN LINK ↗ ]
+                  </span>
+                )}
+
+                {matchingCount > 1 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateComponentMarketInfo(
+                        comp.id,
+                        {
+                          unitPriceInr: comp.unitPriceInr ?? null,
+                          vendorName: comp.vendorName ?? '',
+                          marketUrl: comp.marketUrl ?? '',
+                        },
+                        true
+                      )
+                    }
+                    className="w-full border border-black bg-black py-1.5 font-mono text-[10px] font-bold uppercase tracking-wider text-white hover:bg-white hover:text-black"
+                  >
+                    [ APPLY PRICE &amp; LINK TO ALL MATCHING ({matchingCount}) ]
+                  </button>
+                )}
+              </div>
+            );
+          })()}
+        </div>
 
         {/* Remove Part */}
         <div className="border-t border-black pt-3">
