@@ -198,7 +198,12 @@ export const ControlRail: React.FC = () => {
                   openUpgradeModal('dxf_export');
                   return;
                 }
-                exportBaseplateDxf(project, analysis);
+                const res = exportBaseplateDxf(project, analysis);
+                if (!res.ok) {
+                  setImportError(res.error ?? 'DXF export failed validation');
+                } else {
+                  setImportError(null);
+                }
               }}
               title="Export 1:1 mm Baseplate DXF for Onshape"
               aria-label="Export DXF"

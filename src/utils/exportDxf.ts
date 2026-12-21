@@ -17,7 +17,16 @@ export type DxfEntity =
       r: number;
     }
   | {
-      type: 'LWPOLYLINE';
+      type: 'ARC';
+      layer: string;
+      cx: number;
+      cy: number;
+      r: number;
+      startAngleDeg: number;
+      endAngleDeg: number;
+    }
+  | {
+      type: 'POLYLINE';
       layer: string;
       points: Point2D[];
       closed: boolean;
@@ -28,10 +37,21 @@ export interface DxfLayerSpec {
   color: number;
 }
 
+export interface DxfR12Options {
+  layers?: DxfLayerSpec[];
+  insunits?: number;
+}
+
 export interface DxfValidationResult {
   valid: boolean;
   errors: string[];
   entityCount: number;
+}
+
+export interface DxfExportResult {
+  ok: boolean;
+  filename?: string;
+  error?: string;
 }
 
 const DEFAULT_LAYERS: DxfLayerSpec[] = [
@@ -55,19 +75,19 @@ function fmt(n: number): string {
 }
 
 /**
- * Sanitizes a DXF layer name to be ASCII-safe and compliant with AutoCAD table naming rules.
+ * Sanitizes a DXF R12 layer name to strict ASCII alphanumeric + `_` (max 31 chars).
  */
 export function sanitizeLayerName(name: string): string {
   const cleaned = name
     .trim()
-    .replace(/[^A-Za-z0-9_-]+/g, '_')
+    .replace(/[^A-Za-z0-9_]+/g, '_')
     .replace(/^_+|_+$/g, '');
   return cleaned.length > 0 ? cleaned.slice(0, 31) : '0';
 }
 
 /**
- * Sanitizes an exported DXF filename: strips invalid characters, prevents double `.dxf`
- * extensions, and guarantees an ASCII-safe `<name>.dxf` filename.
+ * Sanitizes an exported DXF filename: strips spaces, parentheses, and unsafe chars,
+ * prevents double `.dxf` extensions, and guarantees an ASCII-safe `<name>.dxf` filename.
  */
 export function sanitizeDxfFilename(
   rawName: string | undefined | null,
@@ -81,6 +101,12 @@ export function sanitizeDxfFilename(
     .replace(/^[._-]+|[._-]+$/g, '');
   const safeBase = base.length > 0 ? base : fallback;
   return `${safeBase}.dxf`;
+}
+
+function clampColor(color: number): number {
+  if (!Number.isFinite(color)) return 7;
+  const c = Math.round(color);
+  return c >= 1 && c <= 255 ? c : 7;
 }
 
 function cleanPolylinePoints(points: Point2D[], closed: boolean): Point2D[] {
@@ -104,17 +130,65 @@ function cleanPolylinePoints(points: Point2D[], closed: boolean): Point2D[] {
   return deduped;
 }
 
+function computeExtents(entities: DxfEntity[]): {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+} {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+
+  const expand = (x: number, y: number) => {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    if (x < minX) minX = x;
+    if (y < minY) minY = y;
+    if (x > maxX) maxX = x;
+    if (y > maxY) maxY = y;
+  };
+
+  for (const ent of entities) {
+    if (ent.type === 'LINE') {
+      expand(ent.x1, ent.y1);
+      expand(ent.x2, ent.y2);
+    } else if (ent.type === 'CIRCLE' || ent.type === 'ARC') {
+      if (Number.isFinite(ent.r) && ent.r > EPSILON) {
+        expand(ent.cx - ent.r, ent.cy - ent.r);
+        expand(ent.cx + ent.r, ent.cy + ent.r);
+      }
+    } else if (ent.type === 'POLYLINE') {
+      for (const pt of ent.points) {
+        expand(pt.x, pt.y);
+      }
+    }
+  }
+
+  if (!Number.isFinite(minX) || !Number.isFinite(maxX)) {
+    return { minX: -100, minY: -100, maxX: 100, maxY: 100 };
+  }
+  return { minX, minY, maxX, maxY };
+}
+
 /**
- * Validates a generated ASCII AC1015 DXF string before returning or downloading.
+ * Validates a generated ASCII DXF string before returning or downloading.
+ * Checks alternating integer group-code / value pairs, balanced SECTION/ENDSEC and
+ * TABLE/ENDTAB, required sections, non-empty ENTITIES, POLYLINE/VERTEX/SEQEND integrity,
+ * finite numeric coordinates, zero NaN/Infinity/undefined tokens, and terminating EOF.
  */
-export function validateDxf(dxf: string): DxfValidationResult {
+export function validateDxf(dxfText: string): DxfValidationResult {
   const errors: string[] = [];
 
-  if (!dxf || typeof dxf !== 'string') {
+  if (!dxfText || typeof dxfText !== 'string') {
     return { valid: false, errors: ['DXF content is empty'], entityCount: 0 };
   }
 
-  const normalized = dxf.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  if (dxfText.charCodeAt(0) === 0xfeff) {
+    errors.push('DXF must not contain a UTF-8 BOM');
+  }
+
+  const normalized = dxfText.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
   const rawLines = normalized.split('\n');
   while (rawLines.length > 0 && rawLines[rawLines.length - 1] === '') {
     rawLines.pop();
@@ -127,14 +201,17 @@ export function validateDxf(dxf: string): DxfValidationResult {
     return { valid: false, errors, entityCount: 0 };
   }
 
-  const pairs: Array<{ code: string; value: string }> = [];
+  const pairs: Array<{ code: string; value: string; lineNum: number }> = [];
   for (let i = 0; i < rawLines.length; i += 2) {
     const code = rawLines[i].trim();
     const value = rawLines[i + 1];
+    if (!/^-?\d+$/.test(code)) {
+      errors.push(`Invalid group code "${rawLines[i]}" at line ${i + 1}`);
+    }
     if (/^(NaN|Infinity|-Infinity|undefined|null)$/i.test(value.trim())) {
       errors.push(`Invalid token "${value.trim()}" at line ${i + 2}`);
     }
-    pairs.push({ code, value });
+    pairs.push({ code, value, lineNum: i + 1 });
   }
 
   const lastPair = pairs[pairs.length - 1];
@@ -147,56 +224,36 @@ export function validateDxf(dxf: string): DxfValidationResult {
   let currentSection: string | null = null;
   const seenSections = new Set<string>();
   let entityCount = 0;
-  let inLwPolyline = false;
-  let lwDeclaredVerts = 0;
-  let lwXCount = 0;
-  let lwYCount = 0;
-  let lwClosed = false;
+  let inPolyline = false;
+  let polylineClosed = false;
+  let polylineVertexCount = 0;
 
-  const flushLwPolyline = () => {
-    if (!inLwPolyline) return;
-    const minVerts = lwClosed ? 3 : 2;
-    if (lwDeclaredVerts < minVerts) {
-      errors.push(
-        `LWPOLYLINE has too few vertices (${lwDeclaredVerts} < ${minVerts})`
-      );
-    }
-    if (lwXCount !== lwDeclaredVerts || lwYCount !== lwDeclaredVerts) {
-      errors.push(
-        `LWPOLYLINE vertex count mismatch: declared=${lwDeclaredVerts}, x=${lwXCount}, y=${lwYCount}`
-      );
-    }
-    inLwPolyline = false;
-    lwDeclaredVerts = 0;
-    lwXCount = 0;
-    lwYCount = 0;
-    lwClosed = false;
-  };
-
-  const coordCodes = new Set(['10', '20', '30', '11', '21', '31', '40']);
+  const coordCodes = new Set(['10', '20', '30', '11', '21', '31', '40', '50', '51']);
 
   for (let i = 0; i < pairs.length; i++) {
-    const { code, value } = pairs[i];
+    const { code, value, lineNum } = pairs[i];
     const trimmed = value.trim();
 
     if (code === '0') {
-      flushLwPolyline();
-
       if (trimmed === 'SECTION') {
         sectionDepth++;
         if (sectionDepth > 1) {
-          errors.push('Nested SECTION encountered without ENDSEC');
+          errors.push(`Nested SECTION without ENDSEC at line ${lineNum}`);
         }
         const next = pairs[i + 1];
         if (next && next.code === '2') {
           currentSection = next.value.trim();
           seenSections.add(currentSection);
         } else {
-          errors.push('SECTION missing group code 2 section name');
+          errors.push(`SECTION missing group code 2 name at line ${lineNum}`);
         }
       } else if (trimmed === 'ENDSEC') {
+        if (inPolyline) {
+          errors.push(`Unclosed POLYLINE before ENDSEC at line ${lineNum}`);
+          inPolyline = false;
+        }
         if (sectionDepth <= 0) {
-          errors.push('Unmatched ENDSEC encountered');
+          errors.push(`Unmatched ENDSEC at line ${lineNum}`);
         } else {
           sectionDepth--;
         }
@@ -205,42 +262,61 @@ export function validateDxf(dxf: string): DxfValidationResult {
         tableDepth++;
       } else if (trimmed === 'ENDTAB') {
         if (tableDepth <= 0) {
-          errors.push('Unmatched ENDTAB encountered');
+          errors.push(`Unmatched ENDTAB at line ${lineNum}`);
         } else {
           tableDepth--;
         }
       } else if (currentSection === 'ENTITIES' && trimmed !== 'EOF') {
-        entityCount++;
-        if (trimmed === 'LWPOLYLINE') {
-          inLwPolyline = true;
-          lwDeclaredVerts = 0;
-          lwXCount = 0;
-          lwYCount = 0;
-          lwClosed = false;
+        if (trimmed === 'POLYLINE') {
+          if (inPolyline) {
+            errors.push(`Nested POLYLINE without SEQEND at line ${lineNum}`);
+          }
+          inPolyline = true;
+          polylineClosed = false;
+          polylineVertexCount = 0;
+          entityCount++;
+        } else if (trimmed === 'VERTEX') {
+          if (!inPolyline) {
+            errors.push(`VERTEX outside POLYLINE at line ${lineNum}`);
+          } else {
+            polylineVertexCount++;
+          }
+        } else if (trimmed === 'SEQEND') {
+          if (!inPolyline) {
+            errors.push(`Unmatched SEQEND at line ${lineNum}`);
+          } else {
+            const minVerts = polylineClosed ? 3 : 2;
+            if (polylineVertexCount < minVerts) {
+              errors.push(
+                `POLYLINE has too few VERTEX entities (${polylineVertexCount} < ${minVerts}) near line ${lineNum}`
+              );
+            }
+            inPolyline = false;
+          }
+        } else {
+          if (inPolyline) {
+            errors.push(
+              `Unexpected entity "${trimmed}" inside unclosed POLYLINE at line ${lineNum}`
+            );
+            inPolyline = false;
+          }
+          entityCount++;
         }
       }
     } else if (currentSection === 'ENTITIES') {
       if (coordCodes.has(code)) {
         const num = Number(trimmed);
         if (!Number.isFinite(num)) {
-          errors.push(`Non-finite coordinate at group code ${code}: "${trimmed}"`);
+          errors.push(
+            `Non-finite coordinate at group code ${code} (line ${lineNum + 1}): "${trimmed}"`
+          );
         }
       }
-      if (inLwPolyline) {
-        if (code === '90') {
-          lwDeclaredVerts = Number.parseInt(trimmed, 10);
-        } else if (code === '70') {
-          lwClosed = (Number.parseInt(trimmed, 10) & 1) === 1;
-        } else if (code === '10') {
-          lwXCount++;
-        } else if (code === '20') {
-          lwYCount++;
-        }
+      if (inPolyline && polylineVertexCount === 0 && code === '70') {
+        polylineClosed = (Number.parseInt(trimmed, 10) & 1) === 1;
       }
     }
   }
-
-  flushLwPolyline();
 
   if (sectionDepth !== 0) {
     errors.push(`Unbalanced SECTION/ENDSEC (depth=${sectionDepth})`);
@@ -248,7 +324,7 @@ export function validateDxf(dxf: string): DxfValidationResult {
   if (tableDepth !== 0) {
     errors.push(`Unbalanced TABLE/ENDTAB (depth=${tableDepth})`);
   }
-  for (const required of ['HEADER', 'CLASSES', 'TABLES', 'BLOCKS', 'ENTITIES']) {
+  for (const required of ['HEADER', 'TABLES', 'BLOCKS', 'ENTITIES']) {
     if (!seenSections.has(required)) {
       errors.push(`Missing required DXF section: ${required}`);
     }
@@ -265,150 +341,77 @@ export function validateDxf(dxf: string): DxfValidationResult {
 }
 
 /**
- * Unified, validated AC1015 (AutoCAD 2000) DXF serializer.
- * Emits complete HEADER ($ACADVER, $DWGCODEPAGE, $INSUNITS, $MEASUREMENT, $HANDSEED),
- * CLASSES, TABLES (VPORT, LTYPE, LAYER, STYLE, VIEW, UCS, APPID, DIMSTYLE, BLOCK_RECORD),
- * BLOCKS (*Model_Space, *Paper_Space), ENTITIES (with handles, 330 owners, 100 subclasses),
- * OBJECTS, and terminating EOF with CRLF line endings.
+ * Strict, minimal AutoCAD R12 (AC1009) DXF writer for maximum cross-importer reliability.
+ * Emits HEADER ($ACADVER=AC1009, $INSUNITS, $EXTMIN/$EXTMAX), TABLES (VPORT, LTYPE,
+ * LAYER, STYLE), BLOCKS, ENTITIES (LINE, CIRCLE, ARC, POLYLINE+VERTEX+SEQEND), and EOF.
  */
-export function buildDxfDocument(
+export function buildDxfR12(
   entities: DxfEntity[],
-  layers: DxfLayerSpec[] = DEFAULT_LAYERS
+  options: DxfR12Options = {}
 ): string {
-  // Reserve fixed handles 1..2F for tables, blocks, and root objects; entities start at 0x100.
-  let nextHandle = 0x100;
-  const allocHandle = (): string => {
-    const h = nextHandle.toString(16).toUpperCase();
-    nextHandle++;
-    return h;
-  };
+  const insunits = options.insunits ?? 4;
+  const layersInput = options.layers ?? DEFAULT_LAYERS;
 
-  // Deduplicate and sanitize layers, ensuring layer '0' is always present
   const layerMap = new Map<string, DxfLayerSpec>();
   layerMap.set('0', { name: '0', color: 7 });
-  for (const l of layers) {
+  for (const l of layersInput) {
     const safeName = sanitizeLayerName(l.name);
     if (!layerMap.has(safeName)) {
-      layerMap.set(safeName, {
-        name: safeName,
-        color: Number.isFinite(l.color) && l.color > 0 ? Math.round(l.color) : 7,
-      });
+      layerMap.set(safeName, { name: safeName, color: clampColor(l.color) });
     }
   }
-  for (const ent of entities) {
-    const safeLayer = sanitizeLayerName(ent.layer);
-    if (!layerMap.has(safeLayer)) {
-      layerMap.set(safeLayer, { name: safeLayer, color: 7 });
-    }
-  }
-  const resolvedLayers = Array.from(layerMap.values());
 
-  // Pre-build entity lines so we know final $HANDSEED before writing HEADER
-  const entityLines: string[] = [];
-  const modelSpaceBlockRecordHandle = '1F';
-
+  const validEntities: DxfEntity[] = [];
   for (const ent of entities) {
     const layer = sanitizeLayerName(ent.layer);
+    if (!layerMap.has(layer)) {
+      layerMap.set(layer, { name: layer, color: 7 });
+    }
+
     if (ent.type === 'LINE') {
       if (
-        !Number.isFinite(ent.x1) ||
-        !Number.isFinite(ent.y1) ||
-        !Number.isFinite(ent.x2) ||
-        !Number.isFinite(ent.y2) ||
-        Math.hypot(ent.x2 - ent.x1, ent.y2 - ent.y1) <= EPSILON
+        Number.isFinite(ent.x1) &&
+        Number.isFinite(ent.y1) &&
+        Number.isFinite(ent.x2) &&
+        Number.isFinite(ent.y2) &&
+        Math.hypot(ent.x2 - ent.x1, ent.y2 - ent.y1) > EPSILON
       ) {
-        continue;
+        validEntities.push({ ...ent, layer });
       }
-      entityLines.push(
-        '0',
-        'LINE',
-        '5',
-        allocHandle(),
-        '330',
-        modelSpaceBlockRecordHandle,
-        '100',
-        'AcDbEntity',
-        '8',
-        layer,
-        '100',
-        'AcDbLine',
-        '10',
-        fmt(ent.x1),
-        '20',
-        fmt(ent.y1),
-        '30',
-        '0.0',
-        '11',
-        fmt(ent.x2),
-        '21',
-        fmt(ent.y2),
-        '31',
-        '0.0'
-      );
     } else if (ent.type === 'CIRCLE') {
       if (
-        !Number.isFinite(ent.cx) ||
-        !Number.isFinite(ent.cy) ||
-        !Number.isFinite(ent.r) ||
-        ent.r <= EPSILON
+        Number.isFinite(ent.cx) &&
+        Number.isFinite(ent.cy) &&
+        Number.isFinite(ent.r) &&
+        ent.r > EPSILON
       ) {
-        continue;
+        validEntities.push({ ...ent, layer });
       }
-      entityLines.push(
-        '0',
-        'CIRCLE',
-        '5',
-        allocHandle(),
-        '330',
-        modelSpaceBlockRecordHandle,
-        '100',
-        'AcDbEntity',
-        '8',
-        layer,
-        '100',
-        'AcDbCircle',
-        '10',
-        fmt(ent.cx),
-        '20',
-        fmt(ent.cy),
-        '30',
-        '0.0',
-        '40',
-        fmt(ent.r)
-      );
-    } else if (ent.type === 'LWPOLYLINE') {
+    } else if (ent.type === 'ARC') {
+      if (
+        Number.isFinite(ent.cx) &&
+        Number.isFinite(ent.cy) &&
+        Number.isFinite(ent.r) &&
+        ent.r > EPSILON &&
+        Number.isFinite(ent.startAngleDeg) &&
+        Number.isFinite(ent.endAngleDeg)
+      ) {
+        validEntities.push({ ...ent, layer });
+      }
+    } else if (ent.type === 'POLYLINE') {
       const pts = cleanPolylinePoints(ent.points, ent.closed);
       const minVerts = ent.closed ? 3 : 2;
-      if (pts.length < minVerts) continue;
-      entityLines.push(
-        '0',
-        'LWPOLYLINE',
-        '5',
-        allocHandle(),
-        '330',
-        modelSpaceBlockRecordHandle,
-        '100',
-        'AcDbEntity',
-        '8',
-        layer,
-        '100',
-        'AcDbPolyline',
-        '90',
-        `${pts.length}`,
-        '70',
-        ent.closed ? '1' : '0',
-        '43',
-        '0.0'
-      );
-      for (const pt of pts) {
-        entityLines.push('10', fmt(pt.x), '20', fmt(pt.y));
+      if (pts.length >= minVerts) {
+        validEntities.push({ ...ent, layer, points: pts });
       }
     }
   }
 
-  // Allocate layer handles starting at 0x30..0xFF (or via allocHandle after entities)
-  const layerHandles = resolvedLayers.map(() => allocHandle());
-  const handseed = allocHandle();
+  const resolvedLayers = Array.from(layerMap.values());
+  const ext = computeExtents(validEntities);
+  const cx = (ext.minX + ext.maxX) / 2;
+  const cy = (ext.minY + ext.maxY) / 2;
+  const viewHeight = Math.max(50, ext.maxY - ext.minY, ext.maxX - ext.minX);
 
   const lines: string[] = [];
 
@@ -421,104 +424,82 @@ export function buildDxfDocument(
     '9',
     '$ACADVER',
     '1',
-    'AC1015',
-    '9',
-    '$DWGCODEPAGE',
-    '3',
-    'ANSI_1252',
+    'AC1009',
     '9',
     '$INSUNITS',
     '70',
-    '4',
+    `${insunits}`,
     '9',
     '$MEASUREMENT',
     '70',
     '1',
     '9',
-    '$HANDSEED',
-    '5',
-    handseed,
+    '$EXTMIN',
+    '10',
+    fmt(ext.minX),
+    '20',
+    fmt(ext.minY),
+    '30',
+    '0.0',
+    '9',
+    '$EXTMAX',
+    '10',
+    fmt(ext.maxX),
+    '20',
+    fmt(ext.maxY),
+    '30',
+    '0.0',
     '0',
     'ENDSEC'
   );
 
-  // 2. CLASSES
-  lines.push('0', 'SECTION', '2', 'CLASSES', '0', 'ENDSEC');
-
-  // 3. TABLES
+  // 2. TABLES (VPORT, LTYPE, LAYER, STYLE)
   lines.push('0', 'SECTION', '2', 'TABLES');
 
-  // VPORT
-  lines.push('0', 'TABLE', '2', 'VPORT', '5', '8', '330', '0', '100', 'AcDbSymbolTable', '70', '0', '0', 'ENDTAB');
+  // VPORT (*ACTIVE)
+  lines.push(
+    '0',
+    'TABLE',
+    '2',
+    'VPORT',
+    '70',
+    '1',
+    '0',
+    'VPORT',
+    '2',
+    '*ACTIVE',
+    '70',
+    '0',
+    '10',
+    '0.0',
+    '20',
+    '0.0',
+    '11',
+    '1.0',
+    '21',
+    '1.0',
+    '12',
+    fmt(cx),
+    '22',
+    fmt(cy),
+    '40',
+    fmt(viewHeight),
+    '41',
+    '1.0',
+    '0',
+    'ENDTAB'
+  );
 
-  // LTYPE
+  // LTYPE (CONTINUOUS)
   lines.push(
     '0',
     'TABLE',
     '2',
     'LTYPE',
-    '5',
-    '5',
-    '330',
-    '0',
-    '100',
-    'AcDbSymbolTable',
     '70',
-    '3',
+    '1',
     '0',
     'LTYPE',
-    '5',
-    '14',
-    '330',
-    '5',
-    '100',
-    'AcDbSymbolTableRecord',
-    '100',
-    'AcDbLinetypeTableRecord',
-    '2',
-    'BYBLOCK',
-    '70',
-    '0',
-    '3',
-    '',
-    '72',
-    '65',
-    '73',
-    '0',
-    '40',
-    '0.0',
-    '0',
-    'LTYPE',
-    '5',
-    '15',
-    '330',
-    '5',
-    '100',
-    'AcDbSymbolTableRecord',
-    '100',
-    'AcDbLinetypeTableRecord',
-    '2',
-    'BYLAYER',
-    '70',
-    '0',
-    '3',
-    '',
-    '72',
-    '65',
-    '73',
-    '0',
-    '40',
-    '0.0',
-    '0',
-    'LTYPE',
-    '5',
-    '16',
-    '330',
-    '5',
-    '100',
-    'AcDbSymbolTableRecord',
-    '100',
-    'AcDbLinetypeTableRecord',
     '2',
     'CONTINUOUS',
     '70',
@@ -536,32 +517,11 @@ export function buildDxfDocument(
   );
 
   // LAYER
-  lines.push(
-    '0',
-    'TABLE',
-    '2',
-    'LAYER',
-    '5',
-    '2',
-    '330',
-    '0',
-    '100',
-    'AcDbSymbolTable',
-    '70',
-    `${resolvedLayers.length}`
-  );
-  resolvedLayers.forEach((l, idx) => {
+  lines.push('0', 'TABLE', '2', 'LAYER', '70', `${resolvedLayers.length}`);
+  for (const l of resolvedLayers) {
     lines.push(
       '0',
       'LAYER',
-      '5',
-      layerHandles[idx],
-      '330',
-      '2',
-      '100',
-      'AcDbSymbolTableRecord',
-      '100',
-      'AcDbLayerTableRecord',
       '2',
       l.name,
       '70',
@@ -571,33 +531,19 @@ export function buildDxfDocument(
       '6',
       'CONTINUOUS'
     );
-  });
+  }
   lines.push('0', 'ENDTAB');
 
-  // STYLE
+  // STYLE (STANDARD)
   lines.push(
     '0',
     'TABLE',
     '2',
     'STYLE',
-    '5',
-    '3',
-    '330',
-    '0',
-    '100',
-    'AcDbSymbolTable',
     '70',
     '1',
     '0',
     'STYLE',
-    '5',
-    '11',
-    '330',
-    '3',
-    '100',
-    'AcDbSymbolTableRecord',
-    '100',
-    'AcDbTextStyleTableRecord',
     '2',
     'STANDARD',
     '70',
@@ -620,259 +566,109 @@ export function buildDxfDocument(
     'ENDTAB'
   );
 
-  // VIEW
-  lines.push('0', 'TABLE', '2', 'VIEW', '5', '6', '330', '0', '100', 'AcDbSymbolTable', '70', '0', '0', 'ENDTAB');
+  lines.push('0', 'ENDSEC');
 
-  // UCS
-  lines.push('0', 'TABLE', '2', 'UCS', '5', '7', '330', '0', '100', 'AcDbSymbolTable', '70', '0', '0', 'ENDTAB');
+  // 3. BLOCKS (minimal valid R12 structure)
+  lines.push('0', 'SECTION', '2', 'BLOCKS', '0', 'ENDSEC');
 
-  // APPID
-  lines.push(
-    '0',
-    'TABLE',
-    '2',
-    'APPID',
-    '5',
-    '9',
-    '330',
-    '0',
-    '100',
-    'AcDbSymbolTable',
-    '70',
-    '1',
-    '0',
-    'APPID',
-    '5',
-    '12',
-    '330',
-    '9',
-    '100',
-    'AcDbSymbolTableRecord',
-    '100',
-    'AcDbRegAppTableRecord',
-    '2',
-    'ACAD',
-    '70',
-    '0',
-    '0',
-    'ENDTAB'
-  );
+  // 4. ENTITIES
+  lines.push('0', 'SECTION', '2', 'ENTITIES');
 
-  // DIMSTYLE
-  lines.push(
-    '0',
-    'TABLE',
-    '2',
-    'DIMSTYLE',
-    '5',
-    'A',
-    '330',
-    '0',
-    '100',
-    'AcDbSymbolTable',
-    '70',
-    '1',
-    '100',
-    'AcDbDimStyleTable',
-    '71',
-    '1',
-    '0',
-    'DIMSTYLE',
-    '105',
-    '27',
-    '330',
-    'A',
-    '100',
-    'AcDbSymbolTableRecord',
-    '100',
-    'AcDbDimStyleTableRecord',
-    '2',
-    'STANDARD',
-    '70',
-    '0',
-    '0',
-    'ENDTAB'
-  );
-
-  // BLOCK_RECORD
-  lines.push(
-    '0',
-    'TABLE',
-    '2',
-    'BLOCK_RECORD',
-    '5',
-    '1',
-    '330',
-    '0',
-    '100',
-    'AcDbSymbolTable',
-    '70',
-    '2',
-    '0',
-    'BLOCK_RECORD',
-    '5',
-    modelSpaceBlockRecordHandle,
-    '330',
-    '1',
-    '100',
-    'AcDbSymbolTableRecord',
-    '100',
-    'AcDbBlockTableRecord',
-    '2',
-    '*Model_Space',
-    '0',
-    'BLOCK_RECORD',
-    '5',
-    '1B',
-    '330',
-    '1',
-    '100',
-    'AcDbSymbolTableRecord',
-    '100',
-    'AcDbBlockTableRecord',
-    '2',
-    '*Paper_Space',
-    '0',
-    'ENDTAB',
-    '0',
-    'ENDSEC'
-  );
-
-  // 4. BLOCKS
-  lines.push(
-    '0',
-    'SECTION',
-    '2',
-    'BLOCKS',
-    '0',
-    'BLOCK',
-    '5',
-    '20',
-    '330',
-    modelSpaceBlockRecordHandle,
-    '100',
-    'AcDbEntity',
-    '8',
-    '0',
-    '100',
-    'AcDbBlockBegin',
-    '2',
-    '*Model_Space',
-    '70',
-    '0',
-    '10',
-    '0.0',
-    '20',
-    '0.0',
-    '30',
-    '0.0',
-    '3',
-    '*Model_Space',
-    '1',
-    '',
-    '0',
-    'ENDBLK',
-    '5',
-    '21',
-    '330',
-    modelSpaceBlockRecordHandle,
-    '100',
-    'AcDbEntity',
-    '8',
-    '0',
-    '100',
-    'AcDbBlockEnd',
-    '0',
-    'BLOCK',
-    '5',
-    '1C',
-    '330',
-    '1B',
-    '100',
-    'AcDbEntity',
-    '8',
-    '0',
-    '100',
-    'AcDbBlockBegin',
-    '2',
-    '*Paper_Space',
-    '70',
-    '0',
-    '10',
-    '0.0',
-    '20',
-    '0.0',
-    '30',
-    '0.0',
-    '3',
-    '*Paper_Space',
-    '1',
-    '',
-    '0',
-    'ENDBLK',
-    '5',
-    '1D',
-    '330',
-    '1B',
-    '100',
-    'AcDbEntity',
-    '8',
-    '0',
-    '100',
-    'AcDbBlockEnd',
-    '0',
-    'ENDSEC'
-  );
-
-  // 5. ENTITIES
-  lines.push('0', 'SECTION', '2', 'ENTITIES', ...entityLines, '0', 'ENDSEC');
-
-  // 6. OBJECTS
-  lines.push(
-    '0',
-    'SECTION',
-    '2',
-    'OBJECTS',
-    '0',
-    'DICTIONARY',
-    '5',
-    'C',
-    '330',
-    '0',
-    '100',
-    'AcDbDictionary',
-    '281',
-    '1',
-    '3',
-    'ACAD_GROUP',
-    '350',
-    'D',
-    '0',
-    'DICTIONARY',
-    '5',
-    'D',
-    '330',
-    'C',
-    '100',
-    'AcDbDictionary',
-    '281',
-    '1',
-    '0',
-    'ENDSEC'
-  );
-
-  // 7. EOF
-  lines.push('0', 'EOF');
-
-  const dxf = lines.join('\r\n') + '\r\n';
-  const validation = validateDxf(dxf);
-  if (!validation.valid) {
-    throw new Error(`DXF validation failed: ${validation.errors.join('; ')}`);
+  for (const ent of validEntities) {
+    if (ent.type === 'LINE') {
+      lines.push(
+        '0',
+        'LINE',
+        '8',
+        ent.layer,
+        '10',
+        fmt(ent.x1),
+        '20',
+        fmt(ent.y1),
+        '30',
+        '0.0',
+        '11',
+        fmt(ent.x2),
+        '21',
+        fmt(ent.y2),
+        '31',
+        '0.0'
+      );
+    } else if (ent.type === 'CIRCLE') {
+      lines.push(
+        '0',
+        'CIRCLE',
+        '8',
+        ent.layer,
+        '10',
+        fmt(ent.cx),
+        '20',
+        fmt(ent.cy),
+        '30',
+        '0.0',
+        '40',
+        fmt(ent.r)
+      );
+    } else if (ent.type === 'ARC') {
+      lines.push(
+        '0',
+        'ARC',
+        '8',
+        ent.layer,
+        '10',
+        fmt(ent.cx),
+        '20',
+        fmt(ent.cy),
+        '30',
+        '0.0',
+        '40',
+        fmt(ent.r),
+        '50',
+        fmt(ent.startAngleDeg),
+        '51',
+        fmt(ent.endAngleDeg)
+      );
+    } else if (ent.type === 'POLYLINE') {
+      lines.push(
+        '0',
+        'POLYLINE',
+        '8',
+        ent.layer,
+        '66',
+        '1',
+        '70',
+        ent.closed ? '1' : '0',
+        '10',
+        '0.0',
+        '20',
+        '0.0',
+        '30',
+        '0.0'
+      );
+      for (const pt of ent.points) {
+        lines.push(
+          '0',
+          'VERTEX',
+          '8',
+          ent.layer,
+          '10',
+          fmt(pt.x),
+          '20',
+          fmt(pt.y),
+          '30',
+          '0.0'
+        );
+      }
+      lines.push('0', 'SEQEND', '8', ent.layer);
+    }
   }
-  return dxf;
+
+  lines.push('0', 'ENDSEC', '0', 'EOF');
+
+  return lines.join('\r\n') + '\r\n';
 }
 
-function collectBaseplateEntities(
+function collectProjectDxfEntities(
   project: DroneProject,
   analysis: AnalysisSnapshot,
   includeArmOutlines: boolean
@@ -882,7 +678,7 @@ function collectBaseplateEntities(
   const verts = project.chassis?.vertices ?? [];
   if (verts.length >= 3) {
     entities.push({
-      type: 'LWPOLYLINE',
+      type: 'POLYLINE',
       layer: 'OUTLINE',
       points: verts,
       closed: true,
@@ -892,14 +688,13 @@ function collectBaseplateEntities(
   for (const hole of project.chassis?.holes ?? []) {
     if (hole.length < 3) continue;
     entities.push({
-      type: 'LWPOLYLINE',
+      type: 'POLYLINE',
       layer: 'OUTLINE',
       points: hole,
       closed: true,
     });
   }
 
-  // ARM_AXES: lines from origin/start to motor + tick at hubExitPoint (+ optional arm tube/beam outline)
   for (const arm of project.arms) {
     entities.push({
       type: 'LINE',
@@ -925,7 +720,7 @@ function collectBaseplateEntities(
             : arm.crossSection.widthMm / 2;
         if (Number.isFinite(halfW) && halfW > EPSILON) {
           entities.push({
-            type: 'LWPOLYLINE',
+            type: 'POLYLINE',
             layer: 'ARM_GEOMETRY',
             closed: true,
             points: [
@@ -1048,7 +843,7 @@ function collectBaseplateEntities(
       y: comp.y + c.x * sin + c.y * cos,
     }));
     entities.push({
-      type: 'LWPOLYLINE',
+      type: 'POLYLINE',
       layer: 'COMP_REF',
       points: corners,
       closed: true,
@@ -1059,59 +854,84 @@ function collectBaseplateEntities(
 }
 
 /**
- * Generates an ASCII AutoCAD R2000 (AC1015) DXF string in 1:1 millimeter units ($INSUNITS = 4)
- * for direct import into Onshape, SolidWorks, AutoCAD, or other parametric CAD tools.
+ * Generates an ASCII AutoCAD R12 (AC1009) DXF string in 1:1 millimeter units
+ * for maximum cross-importer reliability (SolidWorks, AutoCAD, Onshape, LibreCAD, QCAD).
  */
 export function buildBaseplateDxf(
   project: DroneProject,
   analysis: AnalysisSnapshot
 ): string {
-  const entities = collectBaseplateEntities(project, analysis, false);
-  return buildDxfDocument(entities);
+  const entities = collectProjectDxfEntities(project, analysis, false);
+  return buildDxfR12(entities);
 }
 
 /**
- * Generates a full frame/assembly AC1015 DXF string (baseplate + arm geometry outlines)
- * routed through the same unified, validated DXF builder.
+ * Generates a full frame/assembly AutoCAD R12 (AC1009) DXF string (baseplate + arm geometry)
+ * routed through the same unified `buildDxfR12` serializer.
  */
 export function buildFrameDxf(
   project: DroneProject,
   analysis: AnalysisSnapshot
 ): string {
-  const entities = collectBaseplateEntities(project, analysis, true);
-  return buildDxfDocument(entities);
+  const entities = collectProjectDxfEntities(project, analysis, true);
+  return buildDxfR12(entities);
 }
 
-function triggerDxfDownload(dxf: string, filename: string): void {
-  const validation = validateDxf(dxf);
+/**
+ * Pre-download gate: sanitizes filename, runs `validateDxf`, and blocks download
+ * if validation fails, returning the exact failure reason.
+ */
+export function downloadValidatedDxf(
+  dxfText: string,
+  filename: string
+): DxfExportResult {
+  const validation = validateDxf(dxfText);
   if (!validation.valid) {
-    throw new Error(`Refusing to export invalid DXF: ${validation.errors.join('; ')}`);
+    return {
+      ok: false,
+      error: `DXF export blocked: ${validation.errors.join('; ')}`,
+    };
   }
-  const blob = new Blob([dxf], { type: 'application/dxf' });
+  const safeFilename = sanitizeDxfFilename(filename);
+  const blob = new Blob([dxfText], { type: 'application/dxf' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = sanitizeDxfFilename(filename);
+  a.download = safeFilename;
   a.click();
   URL.revokeObjectURL(url);
+  return { ok: true, filename: safeFilename };
 }
 
 export function exportBaseplateDxf(
   project: DroneProject,
   analysis: AnalysisSnapshot,
   filename = 'aerogrid-baseplate.dxf'
-): void {
-  const dxf = buildBaseplateDxf(project, analysis);
-  triggerDxfDownload(dxf, filename);
+): DxfExportResult {
+  try {
+    const dxf = buildBaseplateDxf(project, analysis);
+    return downloadValidatedDxf(dxf, filename);
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'DXF export failed',
+    };
+  }
 }
 
 export function exportFrameDxf(
   project: DroneProject,
   analysis: AnalysisSnapshot,
   filename?: string
-): void {
-  const dxf = buildFrameDxf(project, analysis);
-  const targetName =
-    filename ?? `${project.name || 'aerogrid-frame'}`;
-  triggerDxfDownload(dxf, targetName);
+): DxfExportResult {
+  try {
+    const dxf = buildFrameDxf(project, analysis);
+    const targetName = filename ?? `${project.name || 'aerogrid-frame'}`;
+    return downloadValidatedDxf(dxf, targetName);
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'DXF export failed',
+    };
+  }
 }
