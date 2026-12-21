@@ -112,7 +112,7 @@ describe('Phase 2: Chassis Geometry, Mass, Overhangs & DXF', () => {
     const dxf = buildBaseplateDxf(proj, snap);
 
     expect(dxf).toContain('AC1015');
-    expect(dxf).toContain('$INSUNITS\n70\n4');
+    expect(dxf).toMatch(/\$INSUNITS\r?\n70\r?\n4/);
     expect(dxf).toContain('LWPOLYLINE');
     expect(dxf).toContain('OUTLINE');
     expect(dxf).toContain('ARM_AXES');
@@ -272,7 +272,8 @@ describe('Phase 3: Boolean Chassis Shape Ops, Hole Mass & Multi-Loop DXF', () =>
     const snap = analyzeProject(proj);
     const dxf = buildBaseplateDxf(proj, snap);
 
-    const outlinePolys = dxf.match(/0\nLWPOLYLINE\n8\nOUTLINE\n/g) ?? [];
+    const outlinePolys =
+      dxf.match(/0\r?\nLWPOLYLINE\r?\n[\s\S]*?\r?\n8\r?\nOUTLINE\r?\n/g) ?? [];
     expect(outlinePolys).toHaveLength(2);
   });
 
