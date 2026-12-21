@@ -54,7 +54,7 @@ export interface DxfExportResult {
   error?: string;
 }
 
-const DEFAULT_LAYERS: DxfLayerSpec[] = [
+  const DEFAULT_LAYERS: DxfLayerSpec[] = [
   { name: '0', color: 7 },
   { name: 'OUTLINE', color: 7 },
   { name: 'ARM_AXES', color: 7 },
@@ -62,6 +62,7 @@ const DEFAULT_LAYERS: DxfLayerSpec[] = [
   { name: 'MOUNT_HOLES', color: 7 },
   { name: 'COM_MARKER', color: 7 },
   { name: 'COMP_REF', color: 7 },
+  { name: 'PREFLIGHT_WARN', color: 1 },
 ];
 
 const EPSILON = 1e-6;
@@ -782,6 +783,15 @@ function collectProjectDxfEntities(
         cy: m.y,
         r: 4.0,
       });
+      if (m.propellerAttached === false) {
+        entities.push({
+          type: 'CIRCLE',
+          layer: 'PREFLIGHT_WARN',
+          cx: m.x,
+          cy: m.y,
+          r: 12.0,
+        });
+      }
     }
   }
 

@@ -1,11 +1,132 @@
 import { generateChassisVertices } from './chassis';
 import {
+  ArmMaterialId,
+  ArmMaterialSpec,
   CustomMaterialSpec,
   DroneProject,
   MaterialId,
   MaterialSpec,
   PresetId,
+  PropellerMaterialId,
+  PropellerMaterialSpec,
 } from './types';
+
+export const ARM_MATERIALS: Record<ArmMaterialId, ArmMaterialSpec> = {
+  carbon_fiber: {
+    id: 'carbon_fiber',
+    label: 'Carbon Fiber',
+    legacyMaterialId: 'CF_TUBE',
+    densityGPerCm3: 1.55,
+    yieldStrengthMPa: 600,
+    youngsModulusGPa: 70,
+    stiffnessRating: 'VERY HIGH',
+    flexNote: 'Ultra-rigid; minimal arm resonance & deflection',
+    colorHex: '#18181b',
+    hatchPattern: 'cross',
+  },
+  pla_plus: {
+    id: 'pla_plus',
+    label: 'PLA+',
+    legacyMaterialId: 'PLA',
+    densityGPerCm3: 1.24,
+    yieldStrengthMPa: 48,
+    youngsModulusGPa: 3.3,
+    stiffnessRating: 'MEDIUM',
+    flexNote: 'Stiff for 3D print but brittle under hard impacts',
+    colorHex: '#3f3f46',
+    hatchPattern: 'diagonal',
+  },
+  petg: {
+    id: 'petg',
+    label: 'PETG',
+    legacyMaterialId: 'PETG',
+    densityGPerCm3: 1.27,
+    yieldStrengthMPa: 50,
+    youngsModulusGPa: 2.1,
+    stiffnessRating: 'LOW',
+    flexNote: 'Impact-tolerant; higher flex under heavy motor thrust',
+    colorHex: '#52525b',
+    hatchPattern: 'dots',
+  },
+  aluminum_6061: {
+    id: 'aluminum_6061',
+    label: 'Aluminum 6061',
+    legacyMaterialId: 'AL_6061',
+    densityGPerCm3: 2.7,
+    yieldStrengthMPa: 276,
+    youngsModulusGPa: 68.9,
+    stiffnessRating: 'VERY HIGH',
+    flexNote: 'CNC-grade stiffness; heavier mass penalty',
+    colorHex: '#27272a',
+    hatchPattern: 'solid',
+  },
+  nylon_cf: {
+    id: 'nylon_cf',
+    label: 'Nylon-CF',
+    legacyMaterialId: 'CUSTOM',
+    densityGPerCm3: 1.18,
+    yieldStrengthMPa: 72,
+    youngsModulusGPa: 6.8,
+    stiffnessRating: 'HIGH',
+    flexNote: 'Lightweight & tough; damped vibration response',
+    colorHex: '#09090b',
+    hatchPattern: 'cross',
+  },
+};
+
+export const PROPELLER_MATERIALS: Record<
+  PropellerMaterialId,
+  PropellerMaterialSpec
+> = {
+  glass_filled_nylon: {
+    id: 'glass_filled_nylon',
+    label: 'Glass-Filled Nylon',
+    densityGPerCm3: 1.35,
+    thrustEfficiencyFactor: 1.0,
+    durabilityNote: 'High impact durability; balanced stiffness',
+    flexNote: 'Minimal tip flutter up to 12,000 RPM',
+  },
+  carbon_fiber: {
+    id: 'carbon_fiber',
+    label: 'Carbon Fiber',
+    densityGPerCm3: 1.55,
+    thrustEfficiencyFactor: 1.04,
+    durabilityNote: 'Rigid & efficient; shatters on hard strikes',
+    flexNote: 'Zero flex; crisp throttle response',
+  },
+  pc_polycarbonate: {
+    id: 'pc_polycarbonate',
+    label: 'PC Polycarbonate',
+    densityGPerCm3: 1.2,
+    thrustEfficiencyFactor: 0.98,
+    durabilityNote: 'Bend-resistant; survives light crashes',
+    flexNote: 'Moderate flex at peak throttle',
+  },
+  abs_3d_printed: {
+    id: 'abs_3d_printed',
+    label: 'ABS (3D Printed)',
+    densityGPerCm3: 1.04,
+    thrustEfficiencyFactor: 0.88,
+    durabilityNote: 'Low durability; prototype/bench use only',
+    flexNote: 'High flex & layer-delamination risk at high RPM',
+  },
+};
+
+export function mapLegacyMaterialToArmMaterial(
+  mat: MaterialId | undefined
+): ArmMaterialId {
+  switch (mat) {
+    case 'PLA':
+      return 'pla_plus';
+    case 'PETG':
+      return 'petg';
+    case 'AL_6061':
+      return 'aluminum_6061';
+    case 'CF_TUBE':
+    default:
+      return 'carbon_fiber';
+  }
+}
 
 export const DEFAULT_CUSTOM_MATERIAL: CustomMaterialSpec = {
   name: 'Custom Frame',

@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { generateArduPilotTune, serializeArduPilotParamFile } from './ardupilot';
+import { buildBomSummary } from './bom';
 import { analyzeProject } from './physics';
 import { createPresetProject } from './presets';
 import { getEffectivePropAngleRad, hitTestPropellerMm } from './propeller';
@@ -56,5 +58,78 @@ describe('Procedural CAD Propeller Geometry & Clipping', () => {
     // Central motor bell (dist = 5mm <= 14mm) -> false
     const onBell = { x: m1.x + 5, y: m1.y };
     expect(hitTestPropellerMm(m1, proj.arms, onBell, 1.0)).toBe(false);
+  });
+
+  it('3. Arm material & propeller material selections recalculate frame mass, T:W ratio, power, and BOM notes', () => {
+    const base = createPresetProject('edhitha-y3-120');
+    const cfSnap = analyzeProject({ ...base, armMaterial: 'carbon_fiber', propellerMaterial: 'glass_filled_nylon' });
+    const alSnap = analyzeProject({ ...base, armMaterial: 'aluminum_6061', propellerMaterial: 'abs_3d_printed' });
+
+    expect(alSnap.frameMassG).toBeGreaterThan(cfSnap.frameMassG);
+    expect(alSnap.twRatio).toBeLessThan(cfSnap.twRatio);
+    expect(alSnap.electronics.totalPowerWatts).toBeGreaterThan(cfSnap.electronics.totalPowerWatts);
+
+    const bom = buildBomSummary({ ...base, armMaterial: 'nylon_cf', propellerMaterial: 'carbon_fiber' }, cfSnap);
+    expect(bom.armMaterialLabel).toContain('Nylon-CF');
+    expect(bom.propellerMaterialLabel).toBe('Carbon Fiber');
+    expect(bom.propellerCode).toBe('1045');
+  });
+
+  it('4. Detaching propeller zeroes motor thrust, disables blade hit-test, and flags BOM + ArduPilot pre-flight warnings', () => {
+    const proj = createPresetProject('quad-x-450');
+    const attachedSnap = analyzeProject(proj);
+    expect(attachedSnap.detachedPropMotorIds).toEqual([]);
+
+    const detachedProj = {
+      ...proj,
+      components: proj.components.map((c, i) =>
+        c.category === 'motor' && i === 0
+          ? { ...c, propellerAttached: false, mountType: 't_mount' as const, shaftDiameterMm: 3.17 as const }
+          : c
+      ),
+    };
+    const detachedMotor = detachedProj.components.find((c) => c.propellerAttached === false)!;
+    const r = detachedMotor.propDiameterMm! / 2;
+    const angle = getEffectivePropAngleRad(detachedMotor, detachedProj.arms);
+    expect(
+      hitTestPropellerMm(
+        detachedMotor,
+        detachedProj.arms,
+        { x: detachedMotor.x + r * 0.9 * Math.cos(angle), y: detachedMotor.y + r * 0.9 * Math.sin(angle) },
+        1.0
+      )
+    ).toBe(false);
+
+    const detachedSnap = analyzeProject(detachedProj);
+    expect(detachedSnap.detachedPropMotorIds).toHaveLength(1);
+    expect(detachedSnap.twRatio).toBeLessThan(attachedSnap.twRatio);
+
+    const bom = buildBomSummary(detachedProj, detachedSnap);
+    expect(bom.detachedPropCount).toBe(1);
+
+    const tune = generateArduPilotTune(detachedProj, detachedSnap, 'copter-4.6');
+    expect(tune.warnings.some((w) => w.includes('detached propellers'))).toBe(true);
+    expect(serializeArduPilotParamFile(tune, detachedProj.name)).toContain('PREFLIGHT:');
+  });
+
+  it('5. Live electronics calculations update voltage, RPM, power, ESC headroom, and flight time', () => {
+    const proj3S = createPresetProject('edhitha-y3-120');
+    proj3S.environment = { ...proj3S.environment, batteryCapacityMah: 2200, batteryCellCount: 3, voltageSagPct: 10 };
+    const snap3S = analyzeProject(proj3S);
+
+    expect(snap3S.electronics.nominalVoltageV).toBeCloseTo(11.1, 1);
+    expect(snap3S.electronics.saggedVoltageV).toBeCloseTo(9.99, 2);
+    expect(snap3S.electronics.noLoadRpm).toBeGreaterThan(snap3S.electronics.loadedRpm);
+    expect(snap3S.electronics.totalPowerWatts).toBeGreaterThan(0);
+    expect(snap3S.electronics.escHeadroomPct).not.toBeNull();
+    expect(snap3S.electronics.estimatedFlightTimeMin).toBeGreaterThan(0);
+
+    const projBigBatt = {
+      ...proj3S,
+      environment: { ...proj3S.environment, batteryCapacityMah: 4400, batteryCellCount: 4, voltageSagPct: 0 },
+    };
+    const snapBig = analyzeProject(projBigBatt);
+    expect(snapBig.electronics.nominalVoltageV).toBeCloseTo(14.8, 1);
+    expect(snapBig.electronics.estimatedFlightTimeMin).toBeGreaterThan(snap3S.electronics.estimatedFlightTimeMin);
   });
 });

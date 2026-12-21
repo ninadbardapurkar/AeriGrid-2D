@@ -329,11 +329,13 @@ export const useIterationsStore = create<IterationsStoreState>((set, get) => ({
         return;
       }
 
-      const { manualIterations, cloudPresets } = partitionCloudIterations(
-        (data ?? []) as Array<Record<string, unknown>>
-      );
+      const { manualIterations, cloudPresets, latestWorkspace } =
+        partitionCloudIterations(
+          (data ?? []) as Array<Record<string, unknown>>
+        );
 
       useProjectStore.getState().hydrateCloudPresets(cloudPresets);
+      useProjectStore.getState().hydrateCloudWorkspace(latestWorkspace);
 
       const byId = new Map<string, DesignIteration>();
       for (const item of localRows) {

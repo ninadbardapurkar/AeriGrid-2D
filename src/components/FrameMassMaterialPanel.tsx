@@ -1,7 +1,12 @@
 import React from 'react';
-import { DEFAULT_CUSTOM_MATERIAL, resolveMaterialsMap } from '../engine/presets';
+import {
+  ARM_MATERIALS,
+  DEFAULT_CUSTOM_MATERIAL,
+  mapLegacyMaterialToArmMaterial,
+  resolveMaterialsMap,
+} from '../engine/presets';
 import { formatInr, resolveFrameMaterialCostSpec } from '../engine/bom';
-import { MaterialId } from '../engine/types';
+import { ArmMaterialId, MaterialId } from '../engine/types';
 import { useProjectStore } from '../store/useProjectStore';
 
 const MATERIAL_BUTTONS: Array<{ id: MaterialId; shortLabel: string }> = [
@@ -30,6 +35,11 @@ export const FrameMassMaterialPanel: React.FC<FrameMassMaterialPanelProps> = ({
   const setManualFrameMassG = useProjectStore((s) => s.setManualFrameMassG);
   const setFrameCostPerKgInr = useProjectStore((s) => s.setFrameCostPerKgInr);
   const applyMaterialToAllFrame = useProjectStore((s) => s.applyMaterialToAllFrame);
+  const setArmMaterial = useProjectStore((s) => s.setArmMaterial);
+
+  const selectedArmMaterialId: ArmMaterialId =
+    project.armMaterial ?? mapLegacyMaterialToArmMaterial(project.arms[0]?.material);
+  const selectedArmMatSpec = ARM_MATERIALS[selectedArmMaterialId];
 
   const frameCostSpec = resolveFrameMaterialCostSpec(project);
 
@@ -128,6 +138,33 @@ export const FrameMassMaterialPanel: React.FC<FrameMassMaterialPanelProps> = ({
         >
           APPLY {MATERIAL_BUTTONS.find((b) => b.id === activeMaterialId)?.shortLabel} TO HUB &amp; ALL ARMS
         </button>
+      </div>
+
+      {/* Arm Material Profile Selector */}
+      <div className="border-t border-black/15 pt-2">
+        <div className="flex items-center justify-between mb-1">
+          <span className="font-mono text-[9px] uppercase tracking-wider text-black/70">
+            ARM MATERIAL PROFILE
+          </span>
+          <span className="font-mono text-[8.5px] font-semibold uppercase text-black/60">
+            STIFFNESS: {selectedArmMatSpec.stiffnessRating}
+          </span>
+        </div>
+        <select
+          aria-label="Arm Material"
+          value={selectedArmMaterialId}
+          onChange={(e) => setArmMaterial(e.target.value as ArmMaterialId)}
+          className="w-full border border-black bg-white px-2 py-1 font-mono text-[10px] text-black focus:outline-none focus:ring-1 focus:ring-black"
+        >
+          {(Object.keys(ARM_MATERIALS) as ArmMaterialId[]).map((id) => (
+            <option key={id} value={id}>
+              {ARM_MATERIALS[id].label} ({ARM_MATERIALS[id].densityGPerCm3.toFixed(2)} g/cm³)
+            </option>
+          ))}
+        </select>
+        <div className="mt-1 font-mono text-[8.5px] text-black/60">
+          {selectedArmMatSpec.flexNote}
+        </div>
       </div>
 
       {/* Custom Material Inputs */}

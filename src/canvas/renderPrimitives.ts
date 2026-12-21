@@ -946,7 +946,12 @@ export function renderTopDownScene(
 
   // Layer 3: Prop-sweep circles + clip cross-hatch
   for (const comp of project.components) {
-    if (comp.category === 'motor' && comp.propDiameterMm && comp.propDiameterMm > 0) {
+    if (
+      comp.category === 'motor' &&
+      comp.propellerAttached !== false &&
+      comp.propDiameterMm &&
+      comp.propDiameterMm > 0
+    ) {
       const c = w2s(comp.x, comp.y);
       const rPx = (comp.propDiameterMm / 2) * camera.zoom;
       ctx.save();
@@ -1106,10 +1111,33 @@ export function renderTopDownScene(
 
   // Layer 4.5: Procedural 1:1 mm CAD Propeller Blades, Spinner Nut & Tip Resize Handles
   for (const comp of project.components) {
-    if (comp.category !== 'motor' || !comp.propDiameterMm || comp.propDiameterMm <= 0) {
+    if (comp.category !== 'motor') {
       continue;
     }
     const center = w2s(comp.x, comp.y);
+    if (comp.propellerAttached === false) {
+      // Draw exposed motor shaft / adapter hub without blades
+      const shaftMm = comp.shaftDiameterMm ?? 5.0;
+      const shaftR = Math.max(2, (shaftMm / 2) * camera.zoom);
+      ctx.save();
+      ctx.strokeStyle = '#000000';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.arc(center.x, center.y, Math.max(10, 12 * camera.zoom), 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.arc(center.x, center.y, shaftR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+      continue;
+    }
+    if (!comp.propDiameterMm || comp.propDiameterMm <= 0) {
+      continue;
+    }
     const rMm = comp.propDiameterMm / 2;
     const rPx = rMm * camera.zoom;
     const blades = comp.propBlades === 3 ? 3 : 2;
@@ -1557,7 +1585,12 @@ export function renderElevationScene(
 
   // Prop rotor-plane lines
   for (const comp of project.components) {
-    if (comp.category === 'motor' && comp.propDiameterMm && comp.propDiameterMm > 0) {
+    if (
+      comp.category === 'motor' &&
+      comp.propellerAttached !== false &&
+      comp.propDiameterMm &&
+      comp.propDiameterMm > 0
+    ) {
       const hPos = isSideYZ ? comp.y : comp.x;
       const rotorZ = comp.z + comp.heightMm / 2;
       const leftPt = xz2s(hPos - comp.propDiameterMm / 2, rotorZ);

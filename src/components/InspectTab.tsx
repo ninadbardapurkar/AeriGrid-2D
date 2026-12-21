@@ -1,6 +1,14 @@
 import React from 'react';
 import { Lock, Unlock, Trash2 } from 'lucide-react';
-import { ChassisPreset, CustomRole, SpinDirection } from '../engine/types';
+import {
+  ChassisPreset,
+  CustomRole,
+  PropellerMaterialId,
+  PropMountType,
+  ShaftDiameterMm,
+  SpinDirection,
+} from '../engine/types';
+import { PROPELLER_MATERIALS } from '../engine/presets';
 import { sanitizeMarketUrl } from '../engine/bom';
 import { useProjectStore } from '../store/useProjectStore';
 import { FrameMassMaterialPanel } from './FrameMassMaterialPanel';
@@ -66,6 +74,8 @@ export const InspectTab: React.FC = () => {
   const deleteAnnotation = useProjectStore((s) => s.deleteAnnotation);
   const setMotorPropDiameter = useProjectStore((s) => s.setMotorPropDiameter);
   const updateMotorPropConfig = useProjectStore((s) => s.updateMotorPropConfig);
+  const setPropellerMaterial = useProjectStore((s) => s.setPropellerMaterial);
+  const updateEnvironment = useProjectStore((s) => s.updateEnvironment);
   const updateMotorVibrationConfig = useProjectStore(
     (s) => s.updateMotorVibrationConfig
   );
@@ -834,6 +844,174 @@ export const InspectTab: React.FC = () => {
             >
               APPLY DIAMETER TO ALL MOTORS
             </button>
+
+            {/* Detachable Propeller & Motor Assembly */}
+            <div className="border border-black bg-white p-2 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="font-mono text-[9.5px] font-bold uppercase tracking-wider">
+                  PROPELLER SUB-ASSEMBLY
+                </span>
+                <span
+                  className={`px-1 py-0.5 font-mono text-[8.5px] font-bold uppercase ${
+                    comp.propellerAttached === false
+                      ? 'bg-black text-white'
+                      : 'border border-black text-black'
+                  }`}
+                >
+                  {comp.propellerAttached === false ? 'DETACHED' : 'MOUNTED'}
+                </span>
+              </div>
+
+              <button
+                type="button"
+                onClick={() =>
+                  updateComponent(comp.id, {
+                    propellerAttached: comp.propellerAttached === false,
+                  })
+                }
+                className="w-full border border-black bg-white py-1 font-mono text-[10px] font-semibold uppercase tracking-wider text-black hover:bg-black hover:text-white"
+              >
+                {comp.propellerAttached === false
+                  ? 'REATTACH PROPELLER'
+                  : 'DETACH PROPELLER'}
+              </button>
+
+              <div className="grid grid-cols-2 gap-1.5">
+                <label className="block">
+                  <span className="mb-0.5 block font-mono text-[9px] uppercase text-black/70">
+                    MOUNT ADAPTER
+                  </span>
+                  <select
+                    aria-label="Mount Type"
+                    value={comp.mountType ?? 'bullet_adapter'}
+                    onChange={(e) =>
+                      updateComponent(comp.id, {
+                        mountType: e.target.value as PropMountType,
+                      })
+                    }
+                    className="w-full border border-black bg-white px-1.5 py-1 font-mono text-[10px]"
+                  >
+                    <option value="bullet_adapter">Bullet Adapter</option>
+                    <option value="collet">Collet</option>
+                    <option value="t_mount">T-Mount</option>
+                    <option value="quick_release">Quick Release</option>
+                  </select>
+                </label>
+
+                <label className="block">
+                  <span className="mb-0.5 block font-mono text-[9px] uppercase text-black/70">
+                    SHAFT DIA
+                  </span>
+                  <select
+                    aria-label="Shaft Diameter"
+                    value={comp.shaftDiameterMm ?? 5.0}
+                    onChange={(e) =>
+                      updateComponent(comp.id, {
+                        shaftDiameterMm: Number(e.target.value) as ShaftDiameterMm,
+                      })
+                    }
+                    className="w-full border border-black bg-white px-1.5 py-1 font-mono text-[10px]"
+                  >
+                    <option value={3.17}>3.17 mm</option>
+                    <option value={5.0}>5.0 mm</option>
+                  </select>
+                </label>
+              </div>
+
+              <label className="block">
+                <span className="mb-0.5 block font-mono text-[9px] uppercase text-black/70">
+                  PROPELLER MATERIAL
+                </span>
+                <select
+                  aria-label="Propeller Material"
+                  value={project.propellerMaterial ?? 'glass_filled_nylon'}
+                  onChange={(e) =>
+                    setPropellerMaterial(e.target.value as PropellerMaterialId)
+                  }
+                  className="w-full border border-black bg-white px-1.5 py-1 font-mono text-[10px]"
+                >
+                  {(Object.keys(PROPELLER_MATERIALS) as PropellerMaterialId[]).map(
+                    (id) => (
+                      <option key={id} value={id}>
+                        {PROPELLER_MATERIALS[id].label}
+                      </option>
+                    )
+                  )}
+                </select>
+              </label>
+
+              <div className="font-mono text-[8.5px] text-black/70 space-y-0.5">
+                <div>
+                  Bell vs. Hub Clearance:{' '}
+                  {Math.max(
+                    0,
+                    comp.widthMm / 2 - (comp.shaftDiameterMm ?? 5.0) / 2
+                  ).toFixed(1)}{' '}
+                  mm radial
+                </div>
+                <div>
+                  {
+                    PROPELLER_MATERIALS[
+                      project.propellerMaterial ?? 'glass_filled_nylon'
+                    ].durabilityNote
+                  }
+                </div>
+              </div>
+            </div>
+
+            {/* Live Electronics & Battery Readout */}
+            <div className="border border-black bg-white p-2 space-y-1.5">
+              <div className="font-mono text-[9.5px] font-bold uppercase tracking-wider">
+                PACK &amp; PROPULSION ELECTRONICS
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                <NumericInput
+                  label="BATTERY"
+                  unit="mAh"
+                  min={200}
+                  step={100}
+                  value={project.environment.batteryCapacityMah ?? 2200}
+                  onChange={(v) => updateEnvironment({ batteryCapacityMah: v })}
+                />
+                <NumericInput
+                  label="CELLS"
+                  unit="S"
+                  min={1}
+                  step={1}
+                  value={
+                    project.environment.batteryCellCount ??
+                    project.environment.batteryCellsS ??
+                    3
+                  }
+                  onChange={(v) =>
+                    updateEnvironment({
+                      batteryCellCount: v,
+                      batteryCellsS: v,
+                    })
+                  }
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-x-2 gap-y-0.5 font-mono text-[9px] tabular-nums pt-1 border-t border-black/15">
+                <span>
+                  V: {analysis.electronics.nominalVoltageV.toFixed(1)}V /{' '}
+                  {analysis.electronics.saggedVoltageV.toFixed(1)}V sag
+                </span>
+                <span className="text-right">
+                  RPM: {Math.round(analysis.electronics.noLoadRpm)} /{' '}
+                  {Math.round(analysis.electronics.loadedRpm)}
+                </span>
+                <span>
+                  PWR: {analysis.electronics.perMotorPowerWatts.toFixed(0)}W/m ·{' '}
+                  {analysis.electronics.totalPowerWatts.toFixed(0)}W
+                </span>
+                <span className="text-right">
+                  ESC HEADROOM:{' '}
+                  {analysis.electronics.escHeadroomPct !== null
+                    ? `${analysis.electronics.escHeadroomPct.toFixed(0)}%`
+                    : 'N/A'}
+                </span>
+              </div>
+            </div>
 
             <div className="grid grid-cols-2 gap-2 pt-1">
               <NumericInput

@@ -72,6 +72,7 @@ export function hitTestPropellerMm(
   worldPt: Point2D,
   zoom: number
 ): boolean {
+  if (motor.propellerAttached === false) return false;
   const r = (motor.propDiameterMm ?? 0) / 2;
   if (r <= 0) return false;
 

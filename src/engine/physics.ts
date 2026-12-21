@@ -3,7 +3,11 @@ import {
   detectComponentOverhangs,
   intersectRayWithPolygon,
 } from './chassis';
-import { resolveMaterialsMap } from './presets';
+import {
+  ARM_MATERIALS,
+  PROPELLER_MATERIALS,
+  resolveMaterialsMap,
+} from './presets';
 import { analyzeProjectVibration, ArmVibrationInput } from './vibration';
 import {
   AnalysisSnapshot,
@@ -11,6 +15,8 @@ import {
   ArmCrossSection,
   ChassisAnalysis,
   DroneProject,
+  ElectronicsAnalysis,
+  MaterialSpec,
   MotorHoverState,
   PropClip,
 } from './types';
@@ -241,9 +247,25 @@ export function analyzeProject(project: DroneProject): AnalysisSnapshot {
     overhangIds,
   };
 
+  const armMatOverride = project.armMaterial
+    ? ARM_MATERIALS[project.armMaterial]
+    : undefined;
+  const resolveArmMaterial = (armMatId: keyof typeof materials): MaterialSpec => {
+    if (armMatOverride) {
+      return {
+        id: armMatOverride.legacyMaterialId,
+        label: armMatOverride.label,
+        densityGPerCm3: armMatOverride.densityGPerCm3,
+        yieldStrengthMPa: armMatOverride.yieldStrengthMPa,
+        youngsModulusGPa: armMatOverride.youngsModulusGPa,
+      };
+    }
+    return materials[armMatId] ?? materials.CF_TUBE;
+  };
+
   for (const arm of project.arms) {
     const lengthMm = Math.hypot(arm.endX - arm.startX, arm.endY - arm.startY);
-    const mat = materials[arm.material] ?? materials.CF_TUBE;
+    const mat = resolveArmMaterial(arm.material);
     const cs = computeCrossSectionProps(arm.crossSection);
     const armInfill =
       arm.infillFactor !== undefined
@@ -321,14 +343,23 @@ export function analyzeProject(project: DroneProject): AnalysisSnapshot {
       ? { x: momentX / auwG, y: momentY / auwG, z: momentZ / auwG }
       : { x: 0, y: 0, z: 0 };
 
+  const propMatSpec =
+    PROPELLER_MATERIALS[project.propellerMaterial ?? 'glass_filled_nylon'] ??
+    PROPELLER_MATERIALS.glass_filled_nylon;
   const motors = project.components.filter((c) => c.category === 'motor');
+  const detachedPropMotorIds: string[] = [];
   let totalEffectiveThrustG = 0;
   let thrustMomentX = 0;
   let thrustMomentY = 0;
 
   const motorInputs = motors.map((m) => {
-    const peakG = Math.max(0, m.peakThrustG ?? 0);
-    const maxEffG = peakG * effectiveDerateFactor;
+    const attached = m.propellerAttached !== false;
+    if (!attached) {
+      detachedPropMotorIds.push(m.id);
+    }
+    const peakG = attached ? Math.max(0, m.peakThrustG ?? 0) : 0;
+    const maxEffG =
+      peakG * effectiveDerateFactor * propMatSpec.thrustEfficiencyFactor;
     totalEffectiveThrustG += maxEffG;
     thrustMomentX += maxEffG * m.x;
     thrustMomentY += maxEffG * m.y;
@@ -338,7 +369,7 @@ export function analyzeProject(project: DroneProject): AnalysisSnapshot {
       x: m.x,
       y: m.y,
       maxEffG,
-      propDiameterMm: Math.max(0, m.propDiameterMm ?? 0),
+      propDiameterMm: attached ? Math.max(0, m.propDiameterMm ?? 0) : 0,
     };
   });
 
@@ -392,7 +423,7 @@ export function analyzeProject(project: DroneProject): AnalysisSnapshot {
   const vibrationArmInputs: ArmVibrationInput[] = [];
   const armAnalyses: ArmAnalysis[] = project.arms.map((arm) => {
     const info = armMassMap.get(arm.id) ?? { lengthMm: 0, massG: 0 };
-    const mat = materials[arm.material] ?? materials.CF_TUBE;
+    const mat = resolveArmMaterial(arm.material);
     const cs = computeCrossSectionProps(arm.crossSection);
     const linkedMotor = motorInputs.find((m) => m.id === arm.motorId);
     const tipForceG = linkedMotor ? linkedMotor.maxEffG : auwG / Math.max(1, project.arms.length);
@@ -463,6 +494,72 @@ export function analyzeProject(project: DroneProject): AnalysisSnapshot {
     unstableHover,
   });
 
+  const batteryCapacityMah = Math.max(
+    100,
+    Number.isFinite(project.environment.batteryCapacityMah)
+      ? project.environment.batteryCapacityMah!
+      : 2200
+  );
+  const batteryCellCount = Math.max(
+    1,
+    Math.round(
+      Number.isFinite(project.environment.batteryCellCount)
+        ? project.environment.batteryCellCount!
+        : Number.isFinite(project.environment.batteryCellsS)
+          ? project.environment.batteryCellsS!
+          : 3
+    )
+  );
+  const nominalVoltageV = batteryCellCount * 3.7;
+  const sagPct = Math.max(0, Math.min(60, project.environment.voltageSagPct || 0));
+  const saggedVoltageV = nominalVoltageV * (1 - sagPct / 100);
+  const kvValues = motors
+    .map((m) => m.kv)
+    .filter((kv): kv is number => typeof kv === 'number' && Number.isFinite(kv) && kv > 0);
+  const avgMotorKv =
+    kvValues.length > 0
+      ? kvValues.reduce((sum, v) => sum + v, 0) / kvValues.length
+      : 1000;
+  const noLoadRpm = avgMotorKv * saggedVoltageV;
+  const attachedMotorCount = motors.length - detachedPropMotorIds.length;
+  const loadedRpm =
+    attachedMotorCount > 0 && totalEffectiveThrustG > 0
+      ? noLoadRpm * (0.72 + 0.16 * Math.min(1, Math.max(0, hoverThrottlePct / 100)))
+      : 0;
+  const totalPowerWatts =
+    attachedMotorCount > 0 && totalEffectiveThrustG > 0 && auwG > 0
+      ? ((auwG / 1000) * 145) / propMatSpec.thrustEfficiencyFactor
+      : 0;
+  const perMotorPowerWatts =
+    attachedMotorCount > 0 ? totalPowerWatts / attachedMotorCount : 0;
+  const totalCurrentAmps = saggedVoltageV > 0 ? totalPowerWatts / saggedVoltageV : 0;
+  const perMotorAmps =
+    attachedMotorCount > 0 ? totalCurrentAmps / attachedMotorCount : 0;
+  const escRatingAmps = 30;
+  const escHeadroomPct =
+    attachedMotorCount > 0
+      ? Math.max(0, ((escRatingAmps - perMotorAmps) / escRatingAmps) * 100)
+      : null;
+  const estimatedFlightTimeMin =
+    totalCurrentAmps > 0
+      ? ((batteryCapacityMah / 1000) * 0.8 / totalCurrentAmps) * 60
+      : 0;
+
+  const electronics: ElectronicsAnalysis = {
+    batteryCapacityMah,
+    batteryCellCount,
+    nominalVoltageV,
+    saggedVoltageV,
+    avgMotorKv,
+    noLoadRpm,
+    loadedRpm,
+    perMotorPowerWatts,
+    totalPowerWatts,
+    totalCurrentAmps,
+    escHeadroomPct,
+    estimatedFlightTimeMin,
+  };
+
   return {
     auwG,
     frameMassG,
@@ -481,5 +578,7 @@ export function analyzeProject(project: DroneProject): AnalysisSnapshot {
     armAnalyses,
     minSafetyFactor,
     vibration,
+    detachedPropMotorIds,
+    electronics,
   };
 }

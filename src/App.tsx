@@ -12,7 +12,10 @@ import { LoginPage } from './components/LoginPage';
 import { ProUpgradeModal } from './components/ProUpgradeModal';
 import { useRoute } from './hooks/useRoute';
 import { useAuthStore } from './store/useAuthStore';
-import { useProjectStore } from './store/useProjectStore';
+import {
+  flushPendingWorkspaceSync,
+  useProjectStore,
+} from './store/useProjectStore';
 
 const BOOT_SEEN_KEY = 'aerogrid_boot_seen_v1';
 
@@ -49,6 +52,22 @@ export function App() {
 
   useEffect(() => {
     void useAuthStore.getState().initAuth();
+
+    const handlePageHide = () => {
+      void flushPendingWorkspaceSync();
+    };
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        void flushPendingWorkspaceSync();
+      }
+    };
+
+    window.addEventListener('pagehide', handlePageHide);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      window.removeEventListener('pagehide', handlePageHide);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
   }, []);
 
   useEffect(() => {

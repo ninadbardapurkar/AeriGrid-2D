@@ -81,9 +81,9 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
       : 'GUEST TRIAL';
   const syncBadge =
     syncStatus === 'synced'
-      ? 'CLOUD SYNCED'
+      ? 'SYNCED'
       : syncStatus === 'syncing'
-        ? 'SYNCING...'
+        ? 'SAVING'
         : syncStatus === 'error'
           ? 'SYNC ERROR'
           : 'LOCAL';

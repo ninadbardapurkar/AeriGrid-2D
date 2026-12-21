@@ -19,5 +19,11 @@ export const isCloudConfigured: boolean = Boolean(
 );
 
 export const supabase: SupabaseClient | null = isCloudConfigured
-  ? createClient(supabaseUrl!.trim(), supabaseAnonKey!.trim())
+  ? createClient(supabaseUrl!.trim(), supabaseAnonKey!.trim(), {
+      auth: {
+        persistSession: true,
+        autoRefreshToken: true,
+        detectSessionInUrl: true,
+      },
+    })
   : null;

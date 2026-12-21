@@ -3,7 +3,10 @@ import { create } from 'zustand';
 import { ProFeatureKey } from '../engine/entitlements';
 import { isCloudConfigured, supabase } from '../lib/supabase';
 import { useIterationsStore } from './useIterationsStore';
-import { useProjectStore } from './useProjectStore';
+import {
+  cancelPendingWorkspaceSync,
+  useProjectStore,
+} from './useProjectStore';
 import { useReviewsStore } from './useReviewsStore';
 
 export type SyncStatus = 'idle' | 'syncing' | 'synced' | 'offline' | 'error';
@@ -62,11 +65,12 @@ async function fetchIsProForUser(userId: string): Promise<boolean> {
 }
 
 async function activateUserWorkspace(userId: string): Promise<void> {
-  if (activeSyncUserId === userId) return;
-  activeSyncUserId = userId;
   const scope = `user:${userId}`;
-  useProjectStore.getState().switchStorageScope(scope);
-  useIterationsStore.getState().switchStorageScope(scope);
+  if (activeSyncUserId !== userId) {
+    activeSyncUserId = userId;
+    useProjectStore.getState().switchStorageScope(scope);
+    useIterationsStore.getState().switchStorageScope(scope);
+  }
   await useIterationsStore.getState().syncWithCloud(userId);
   await useReviewsStore.getState().fetchCloudReviews();
 }
@@ -112,7 +116,10 @@ export const useAuthStore = create<AuthStoreState>((set, get) => ({
     void useReviewsStore.getState().fetchCloudReviews();
 
     try {
-      const { data } = await supabase.auth.getSession();
+      const { data, error } = await supabase.auth.getSession();
+      if (error) {
+        console.error('[AeroGrid Sync] getSession:', error);
+      }
       const session = data.session ?? null;
       const user = session?.user ?? null;
 
@@ -122,11 +129,11 @@ export const useAuthStore = create<AuthStoreState>((set, get) => ({
           session,
           user,
           isPro,
-          authLoading: false,
           syncStatus: 'syncing',
           syncErrorMessage: null,
         });
         await activateUserWorkspace(user.id);
+        set({ authLoading: false });
       } else {
         set({
           session: null,
@@ -143,16 +150,27 @@ export const useAuthStore = create<AuthStoreState>((set, get) => ({
       set({ authLoading: false, syncStatus: 'error', syncErrorMessage: msg });
     }
 
-    supabase.auth.onAuthStateChange((_event, nextSession) => {
+    supabase.auth.onAuthStateChange((event, nextSession) => {
       const nextUser = nextSession?.user ?? null;
+
+      // Never wipe/reset to guest while initial session hydration is still running
+      if (event === 'INITIAL_SESSION' && get().authLoading) {
+        return;
+      }
+
       if (!nextUser) {
+        if (event !== 'SIGNED_OUT' && get().authLoading) {
+          return;
+        }
         activeSyncUserId = null;
+        cancelPendingWorkspaceSync();
         useProjectStore.getState().switchStorageScope('guest');
         useIterationsStore.getState().switchStorageScope('guest');
         set({
           session: null,
           user: null,
           isPro: false,
+          authLoading: false,
           syncStatus: isCloudConfigured ? 'idle' : 'offline',
           syncErrorMessage: null,
         });
@@ -162,6 +180,7 @@ export const useAuthStore = create<AuthStoreState>((set, get) => ({
       set({
         session: nextSession,
         user: nextUser,
+        authLoading: false,
         syncStatus: 'syncing',
         syncErrorMessage: null,
       });
@@ -258,6 +277,7 @@ export const useAuthStore = create<AuthStoreState>((set, get) => ({
 
   signOut: async () => {
     activeSyncUserId = null;
+    cancelPendingWorkspaceSync();
     if (supabase) {
       try {
         await supabase.auth.signOut();
@@ -271,6 +291,7 @@ export const useAuthStore = create<AuthStoreState>((set, get) => ({
       user: null,
       session: null,
       isPro: false,
+      authLoading: false,
       syncStatus: isCloudConfigured ? 'idle' : 'offline',
       syncErrorMessage: null,
     });

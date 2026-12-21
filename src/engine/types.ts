@@ -32,6 +32,49 @@ export type SpinDirection = 'CW' | 'CCW';
 
 export type MaterialId = 'PLA' | 'PETG' | 'CF_TUBE' | 'AL_6061' | 'CUSTOM';
 
+export type ArmMaterialId =
+  | 'carbon_fiber'
+  | 'pla_plus'
+  | 'petg'
+  | 'aluminum_6061'
+  | 'nylon_cf';
+
+export type PropellerMaterialId =
+  | 'glass_filled_nylon'
+  | 'carbon_fiber'
+  | 'pc_polycarbonate'
+  | 'abs_3d_printed';
+
+export type PropMountType =
+  | 'bullet_adapter'
+  | 'collet'
+  | 't_mount'
+  | 'quick_release';
+
+export type ShaftDiameterMm = 3.17 | 5.0;
+
+export interface ArmMaterialSpec {
+  id: ArmMaterialId;
+  label: string;
+  legacyMaterialId: MaterialId;
+  densityGPerCm3: number;
+  yieldStrengthMPa: number;
+  youngsModulusGPa: number;
+  stiffnessRating: 'VERY HIGH' | 'HIGH' | 'MEDIUM' | 'LOW';
+  flexNote: string;
+  colorHex: string;
+  hatchPattern: 'cross' | 'diagonal' | 'solid' | 'dots';
+}
+
+export interface PropellerMaterialSpec {
+  id: PropellerMaterialId;
+  label: string;
+  densityGPerCm3: number;
+  thrustEfficiencyFactor: number;
+  durabilityNote: string;
+  flexNote: string;
+}
+
 export interface CustomMaterialSpec {
   name: string;
   densityGPerCm3: number;
@@ -114,6 +157,9 @@ export interface DroneComponent {
   propDiameterMm?: number;
   propBlades?: 2 | 3;
   propAngleDeg?: number;
+  propellerAttached?: boolean;
+  mountType?: PropMountType;
+  shaftDiameterMm?: ShaftDiameterMm;
   spinDirection?: SpinDirection;
   kv?: number;
   hoverRpmOverride?: number | null;
@@ -153,6 +199,8 @@ export interface EnvironmentConfig {
   voltageSagPct: number;
   blockageDeratePct: number;
   batteryCellsS?: number;
+  batteryCapacityMah?: number;
+  batteryCellCount?: number;
 }
 
 export type AnnotationArrowStyle = 'arrow' | 'dot';
@@ -176,6 +224,8 @@ export interface DroneProject {
   id: string;
   name: string;
   presetId: PresetId | 'custom';
+  armMaterial?: ArmMaterialId;
+  propellerMaterial?: PropellerMaterialId;
   chassis?: ChassisPlateSpec;
   customMaterial?: CustomMaterialSpec;
   frameWeightMode?: FrameWeightMode;
@@ -262,6 +312,21 @@ export interface VibrationSummary {
   recommendedNotchHz: number | null;
 }
 
+export interface ElectronicsAnalysis {
+  batteryCapacityMah: number;
+  batteryCellCount: number;
+  nominalVoltageV: number;
+  saggedVoltageV: number;
+  avgMotorKv: number;
+  noLoadRpm: number;
+  loadedRpm: number;
+  perMotorPowerWatts: number;
+  totalPowerWatts: number;
+  totalCurrentAmps: number;
+  escHeadroomPct: number | null;
+  estimatedFlightTimeMin: number;
+}
+
 export interface AnalysisSnapshot {
   auwG: number;
   frameMassG: number;
@@ -280,6 +345,8 @@ export interface AnalysisSnapshot {
   armAnalyses: ArmAnalysis[];
   minSafetyFactor: number | null;
   vibration: VibrationSummary;
+  detachedPropMotorIds: string[];
+  electronics: ElectronicsAnalysis;
 }
 
 export type ProjectState = DroneProject;

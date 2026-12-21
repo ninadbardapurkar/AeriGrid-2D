@@ -10,6 +10,8 @@ import { createPresetProject, DEFAULT_CUSTOM_MATERIAL } from '../engine/presets'
 import { extractIterationMetrics } from '../engine/iterations';
 import {
   buildCloudPresetId,
+  buildCloudWorkspaceId,
+  CloudWorkspaceSnapshot,
   getScopedStorageKeys,
   serializeDesignIterationRow,
 } from '../engine/syncHelpers';
@@ -25,7 +27,9 @@ import {
   CustomMaterialSpec,
   CustomPartTemplate,
   DroneComponent,
+  ArmMaterialId,
   DroneProject,
+  PropellerMaterialId,
   EnvironmentConfig,
   FrameArm,
   FrameWeightMode,
@@ -73,6 +77,9 @@ export interface ProjectStoreState {
 
   switchStorageScope: (scope: string) => void;
   hydrateCloudPresets: (cloudPresets: DroneProject[]) => void;
+  hydrateCloudWorkspace: (cloudWorkspace: CloudWorkspaceSnapshot | null) => void;
+  setArmMaterial: (armMaterial: ArmMaterialId) => void;
+  setPropellerMaterial: (propellerMaterial: PropellerMaterialId) => void;
   loadPreset: (presetId: PresetId) => void;
   createNewDesign: () => void;
   saveProjectAsPreset: (name?: string) => DroneProject;
@@ -235,7 +242,123 @@ function loadInitialProject(scope = activeStorageScope): DroneProject {
   return createPresetProject('edhitha-y3-120');
 }
 
-function saveProjectToStorage(project: DroneProject): void {
+let pendingWorkspaceSyncTimer: ReturnType<typeof setTimeout> | null = null;
+let pendingWorkspaceDirty = false;
+const lastLocalEditAtByScope = new Map<string, string>();
+
+function loadProjectUpdatedAt(scope = activeStorageScope): string | null {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const { projectMetaKey } = getScopedStorageKeys(scope);
+      const raw = window.localStorage.getItem(projectMetaKey);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { updatedAt?: unknown };
+        if (typeof parsed?.updatedAt === 'string') return parsed.updatedAt;
+      }
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return lastLocalEditAtByScope.get(scope) ?? null;
+}
+
+function saveProjectUpdatedAt(
+  updatedAt: string,
+  scope = activeStorageScope
+): void {
+  lastLocalEditAtByScope.set(scope, updatedAt);
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const { projectMetaKey } = getScopedStorageKeys(scope);
+      window.localStorage.setItem(projectMetaKey, JSON.stringify({ updatedAt }));
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+async function upsertWorkspaceToCloud(project: DroneProject): Promise<void> {
+  const { user, authLoading } = useAuthStore.getState();
+  if (!supabase || !user || authLoading) return;
+  if (!activeStorageScope.startsWith('user:')) return;
+
+  pendingWorkspaceDirty = false;
+  useAuthStore.getState().setSyncStatus('syncing', null);
+  const nowIso = loadProjectUpdatedAt(activeStorageScope) ?? new Date().toISOString();
+  const analysis = useProjectStore.getState().analysis;
+  const row = serializeDesignIterationRow(
+    {
+      id: buildCloudWorkspaceId(user.id),
+      projectId: project.id,
+      versionTag: 'WORKSPACE',
+      title: project.name,
+      notes: 'Active Workspace',
+      parentIterationId: null,
+      createdAt: nowIso,
+      snapshot: project,
+      metrics: extractIterationMetrics(project, analysis),
+    },
+    user.id
+  );
+
+  try {
+    const { error } = await supabase
+      .from('design_iterations')
+      .upsert(row, { onConflict: 'id' });
+    if (error) {
+      pendingWorkspaceDirty = true;
+      console.error('[AeroGrid Sync] workspace upsert:', error);
+      useAuthStore.getState().setSyncStatus('error', error.message);
+    } else {
+      useAuthStore.getState().setSyncStatus('synced', null);
+    }
+  } catch (err) {
+    pendingWorkspaceDirty = true;
+    const msg =
+      err instanceof Error ? err.message : 'Failed to sync active workspace';
+    console.error('[AeroGrid Sync] workspace upsert exception:', err);
+    useAuthStore.getState().setSyncStatus('error', msg);
+  }
+}
+
+export function cancelPendingWorkspaceSync(): void {
+  if (pendingWorkspaceSyncTimer !== null) {
+    clearTimeout(pendingWorkspaceSyncTimer);
+    pendingWorkspaceSyncTimer = null;
+  }
+  pendingWorkspaceDirty = false;
+}
+
+export async function flushPendingWorkspaceSync(): Promise<void> {
+  if (pendingWorkspaceSyncTimer !== null) {
+    clearTimeout(pendingWorkspaceSyncTimer);
+    pendingWorkspaceSyncTimer = null;
+  }
+  if (!pendingWorkspaceDirty) return;
+  const project = useProjectStore.getState().project;
+  await upsertWorkspaceToCloud(project);
+}
+
+function scheduleWorkspaceCloudSync(project: DroneProject): void {
+  if (!activeStorageScope.startsWith('user:')) return;
+  const { user, authLoading } = useAuthStore.getState();
+  if (!supabase || !user || authLoading) return;
+
+  pendingWorkspaceDirty = true;
+  useAuthStore.getState().setSyncStatus('syncing', null);
+  if (pendingWorkspaceSyncTimer !== null) {
+    clearTimeout(pendingWorkspaceSyncTimer);
+  }
+  pendingWorkspaceSyncTimer = setTimeout(() => {
+    pendingWorkspaceSyncTimer = null;
+    void upsertWorkspaceToCloud(project);
+  }, 1000);
+}
+
+function saveProjectToStorage(
+  project: DroneProject,
+  markDirty = true
+): void {
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
       const { projectKey } = getScopedStorageKeys(activeStorageScope);
@@ -243,6 +366,10 @@ function saveProjectToStorage(project: DroneProject): void {
     }
   } catch {
     // Ignore storage quota or private-mode errors
+  }
+  if (markDirty) {
+    saveProjectUpdatedAt(new Date().toISOString(), activeStorageScope);
+    scheduleWorkspaceCloudSync(project);
   }
 }
 
@@ -511,7 +638,7 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
       const latestCloud = cloudPresets[cloudPresets.length - 1];
       const cloned = JSON.parse(JSON.stringify(latestCloud)) as DroneProject;
       const nextAnalysis = analyzeProject(cloned);
-      saveProjectToStorage(cloned);
+      saveProjectToStorage(cloned, false);
       set({
         savedPresets: merged,
         project: cloned,
@@ -521,6 +648,92 @@ export const useProjectStore = create<ProjectStoreState>((set, get) => ({
     } else {
       set({ savedPresets: merged });
     }
+  },
+
+  hydrateCloudWorkspace: (cloudWorkspace) => {
+    const state = get();
+    const localUpdatedAt = loadProjectUpdatedAt(activeStorageScope);
+    const isDefaultUntouched =
+      state.project.id === 'preset-edhitha-y3-120' &&
+      state.historyPast.length === 0 &&
+      !localUpdatedAt;
+
+    if (cloudWorkspace) {
+      const cloudNewerOrLocalEmpty =
+        isDefaultUntouched ||
+        !localUpdatedAt ||
+        cloudWorkspace.updatedAt > localUpdatedAt;
+
+      if (cloudNewerOrLocalEmpty) {
+        const cloned = JSON.parse(
+          JSON.stringify(cloudWorkspace.snapshot)
+        ) as DroneProject;
+        const nextAnalysis = analyzeProject(cloned);
+        saveProjectToStorage(cloned, false);
+        saveProjectUpdatedAt(cloudWorkspace.updatedAt, activeStorageScope);
+        set({
+          project: cloned,
+          analysis: nextAnalysis,
+          selectedId: null,
+          selectedKind: null,
+          activePropMotorId: null,
+          chassisTool: 'edit',
+          chassisOpError: null,
+          historyPast: [],
+          historyFuture: [],
+        });
+        get().fitToFrame();
+      } else {
+        // Local offline/unsaved draft is newer than cloud: push it up
+        pendingWorkspaceDirty = true;
+        void flushPendingWorkspaceSync();
+      }
+    } else if (localUpdatedAt) {
+      // No cloud WORKSPACE row yet, but user has local edits: push them up
+      pendingWorkspaceDirty = true;
+      void flushPendingWorkspaceSync();
+    }
+  },
+
+  setArmMaterial: (armMaterial) => {
+    const state = get();
+    const mapLegacy: Record<ArmMaterialId, MaterialId> = {
+      carbon_fiber: 'CF_TUBE',
+      pla_plus: 'PLA',
+      petg: 'PETG',
+      aluminum_6061: 'AL_6061',
+      nylon_cf: 'CUSTOM',
+    };
+    const legacy = mapLegacy[armMaterial];
+    const nextProject: DroneProject = {
+      ...state.project,
+      armMaterial,
+      arms: state.project.arms.map((a) => ({ ...a, material: legacy })),
+    };
+    const nextAnalysis = analyzeProject(nextProject);
+    saveProjectToStorage(nextProject);
+    set({
+      project: nextProject,
+      analysis: nextAnalysis,
+      historyPast: pushHistory(state.historyPast, state.project),
+      historyFuture: [],
+    });
+  },
+
+  setPropellerMaterial: (propellerMaterial) => {
+    const state = get();
+    const nextProject: DroneProject = {
+      ...state.project,
+      propellerMaterial,
+    };
+    const nextAnalysis = analyzeProject(nextProject);
+    saveProjectToStorage(nextProject);
+    set({
+      project: nextProject,
+      analysis: nextAnalysis,
+      historyPast: pushHistory(state.historyPast, state.project),
+      historyFuture: [],
+    });
   },
 
   loadPreset: (presetId) => {

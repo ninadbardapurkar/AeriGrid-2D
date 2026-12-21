@@ -61,7 +61,7 @@ export const TelemetryMatrix: React.FC = () => {
       </div>
 
       {/* Cell 4: MIN SF */}
-      <div className="px-3 py-2">
+      <div className="border-b border-black px-3 py-2">
         <div className="flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-black/70">
           <span>MIN SF</span>
           {sfLow && (
@@ -72,6 +72,36 @@ export const TelemetryMatrix: React.FC = () => {
         </div>
         <div className="mt-0.5 font-mono text-lg font-semibold leading-tight tabular-nums text-black">
           {minSfText}
+        </div>
+      </div>
+
+      {/* Cell 5: FLIGHT TIME & PACK VOLTAGE */}
+      <div className="border-r border-black px-3 py-1.5">
+        <div className="flex items-center justify-between text-[9.5px] font-mono uppercase tracking-wider text-black/70">
+          <span>EST FLIGHT</span>
+          <span>
+            {analysis.electronics.batteryCellCount}S ·{' '}
+            {analysis.electronics.saggedVoltageV.toFixed(1)}V
+          </span>
+        </div>
+        <div className="mt-0.5 font-mono text-sm font-semibold leading-tight tabular-nums text-black">
+          {analysis.electronics.estimatedFlightTimeMin.toFixed(1)} min
+        </div>
+      </div>
+
+      {/* Cell 6: POWER & PRE-FLIGHT PROP STATUS */}
+      <div className="px-3 py-1.5">
+        <div className="flex items-center justify-between text-[9.5px] font-mono uppercase tracking-wider text-black/70">
+          <span>PACK DRAW</span>
+          {analysis.detachedPropMotorIds.length > 0 && (
+            <span className="bg-black text-white px-1 py-0 text-[8.5px] font-semibold">
+              {analysis.detachedPropMotorIds.length} PROP DETACHED
+            </span>
+          )}
+        </div>
+        <div className="mt-0.5 font-mono text-sm font-semibold leading-tight tabular-nums text-black">
+          {analysis.electronics.totalPowerWatts.toFixed(0)}W ·{' '}
+          {analysis.electronics.totalCurrentAmps.toFixed(1)}A
         </div>
       </div>
     </section>

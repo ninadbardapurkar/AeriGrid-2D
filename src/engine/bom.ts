@@ -1,4 +1,10 @@
-import { DEFAULT_FRAME_COST_PER_KG_INR, resolveMaterialsMap } from './presets';
+import {
+  ARM_MATERIALS,
+  DEFAULT_FRAME_COST_PER_KG_INR,
+  mapLegacyMaterialToArmMaterial,
+  PROPELLER_MATERIALS,
+  resolveMaterialsMap,
+} from './presets';
 import {
   AnalysisSnapshot,
   MaterialId,
@@ -32,6 +38,11 @@ export interface BomSummary {
   totalBuildCostInr: number;
   missingPriceCount: number;
   missingLinkCount: number;
+  armMaterialLabel: string;
+  propellerMaterialLabel: string;
+  propellerCode: string;
+  propellerDurabilityNote: string;
+  detachedPropCount: number;
 }
 
 export function sanitizeMarketUrl(raw: string | undefined): string | null {
@@ -145,6 +156,19 @@ export function buildBomSummary(
   );
 
   const frameSpec = resolveFrameMaterialCostSpec(project);
+  const armMatId =
+    project.armMaterial ?? mapLegacyMaterialToArmMaterial(project.arms[0]?.material);
+  const armMatSpec = ARM_MATERIALS[armMatId];
+  const propMatSpec =
+    PROPELLER_MATERIALS[project.propellerMaterial ?? 'glass_filled_nylon'];
+  const motors = project.components.filter((c) => c.category === 'motor');
+  const meanPropMm =
+    motors.length > 0
+      ? motors.reduce((s, m) => s + (m.propDiameterMm ?? 254), 0) / motors.length
+      : 254;
+  const propInRounded = Math.max(3, Math.round(meanPropMm / 25.4));
+  const propellerCode = `${propInRounded}45`;
+  const detachedPropCount = analysis.detachedPropMotorIds.length;
   const frameMassG = Number.isFinite(analysis.frameMassG)
     ? analysis.frameMassG
     : 0;
@@ -166,6 +190,11 @@ export function buildBomSummary(
     totalBuildCostInr,
     missingPriceCount,
     missingLinkCount,
+    armMaterialLabel: `${armMatSpec.label} (${armMatSpec.densityGPerCm3.toFixed(2)} g/cm³, ${armMatSpec.stiffnessRating})`,
+    propellerMaterialLabel: propMatSpec.label,
+    propellerCode,
+    propellerDurabilityNote: `${propMatSpec.durabilityNote}; ${propMatSpec.flexNote}`,
+    detachedPropCount,
   };
 }
 

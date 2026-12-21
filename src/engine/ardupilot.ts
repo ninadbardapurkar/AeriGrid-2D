@@ -520,6 +520,12 @@ export function generateArduPilotTune(
     );
   }
 
+  if (analysis.detachedPropMotorIds.length > 0) {
+    warnings.push(
+      `PRE-FLIGHT WARNING: ${analysis.detachedPropMotorIds.length} motor(s) have detached propellers — reattach before flight.`
+    );
+  }
+
   return {
     frame,
     firmware,
@@ -569,6 +575,7 @@ export function serializeArduPilotParamFile(
     `# Mean Prop Diameter: ${tune.summary.propDiameterIn.toFixed(1)}" | Battery: ${tune.summary.batteryCellsS}S`,
     `# Firmware Target: ${firmwareLabel}`,
     `# WARNING: INITIAL STARTING TUNE ONLY — REMOVE PROPS FOR MOTOR/SERVO BENCH CHECK & RUN IN-FLIGHT AUTOTUNE`,
+    ...tune.warnings.map((w) => `# PREFLIGHT: ${w}`),
   ];
 
   const categoryOrder: ArduPilotParamCategory[] = [

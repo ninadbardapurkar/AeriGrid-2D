@@ -7,6 +7,7 @@ import {
 
 export interface ScopedStorageKeys {
   projectKey: string;
+  projectMetaKey: string;
   savedPresetsKey: string;
   iterationsKey: string;
 }
@@ -16,12 +17,14 @@ export function getScopedStorageKeys(scope: string): ScopedStorageKeys {
   if (safeScope === 'guest') {
     return {
       projectKey: 'aerogrid_project_guest_v1',
+      projectMetaKey: 'aerogrid_project_meta_guest_v1',
       savedPresetsKey: 'aerogrid_user_presets_guest_v1',
       iterationsKey: 'aerogrid_iterations_guest_v1',
     };
   }
   return {
     projectKey: `aerogrid_project_${safeScope}_v1`,
+    projectMetaKey: `aerogrid_project_meta_${safeScope}_v1`,
     savedPresetsKey: `aerogrid_user_presets_${safeScope}_v1`,
     iterationsKey: `aerogrid_iterations_${safeScope}_v1`,
   };
@@ -80,9 +83,44 @@ export function buildCloudPresetId(userId: string, nameOrId: string): string {
   return `preset:${userId}:${slug}`;
 }
 
+export function normalizeProjectDefaults(raw: DroneProject): DroneProject {
+  const cells =
+    raw.environment?.batteryCellCount ?? raw.environment?.batteryCellsS ?? 3;
+  return {
+    ...raw,
+    armMaterial: raw.armMaterial ?? 'carbon_fiber',
+    propellerMaterial: raw.propellerMaterial ?? 'glass_filled_nylon',
+    environment: {
+      ...raw.environment,
+      batteryCapacityMah: raw.environment?.batteryCapacityMah ?? 2200,
+      batteryCellCount: cells,
+      batteryCellsS: raw.environment?.batteryCellsS ?? cells,
+    },
+    components: (raw.components ?? []).map((c) =>
+      c.category === 'motor'
+        ? {
+            ...c,
+            propellerAttached: c.propellerAttached ?? true,
+            mountType: c.mountType ?? 'bullet_adapter',
+            shaftDiameterMm: c.shaftDiameterMm ?? 5.0,
+          }
+        : c
+    ),
+  };
+}
+export function buildCloudWorkspaceId(userId: string): string {
+  return `workspace:${userId}`;
+}
+
+export interface CloudWorkspaceSnapshot {
+  snapshot: DroneProject;
+  updatedAt: string;
+}
+
 export interface PartitionedCloudRows {
   manualIterations: DesignIteration[];
   cloudPresets: DroneProject[];
+  latestWorkspace: CloudWorkspaceSnapshot | null;
 }
 
 export function partitionCloudIterations(
@@ -90,6 +128,7 @@ export function partitionCloudIterations(
 ): PartitionedCloudRows {
   const manualIterations: DesignIteration[] = [];
   const cloudPresets: DroneProject[] = [];
+  let latestWorkspace: CloudWorkspaceSnapshot | null = null;
 
   for (const row of rows) {
     const id = String(row.id ?? '');
@@ -97,11 +136,19 @@ export function partitionCloudIterations(
     const snapshot = row.snapshot as DroneProject | undefined;
     if (!id || !snapshot || typeof snapshot !== 'object') continue;
 
-    if (versionTag === 'PROJECT') {
+    if (versionTag === 'WORKSPACE') {
+      const updatedAt = toIsoStringSafe(
+        typeof row.created_at === 'string' ? row.created_at : undefined
+      );
+      if (!latestWorkspace || updatedAt >= latestWorkspace.updatedAt) {
+        latestWorkspace = { snapshot: normalizeProjectDefaults(snapshot), updatedAt };
+      }
+    } else if (versionTag === 'PROJECT') {
+      const normalized = normalizeProjectDefaults(snapshot);
       cloudPresets.push({
-        ...snapshot,
+        ...normalized,
         id,
-        name: String(row.title ?? snapshot.name ?? 'Saved Preset'),
+        name: String(row.title ?? normalized.name ?? 'Saved Preset'),
         presetId: 'custom',
       });
     } else {
@@ -120,11 +167,11 @@ export function partitionCloudIterations(
         createdAt: toIsoStringSafe(
           typeof row.created_at === 'string' ? row.created_at : undefined
         ),
-        snapshot,
+        snapshot: normalizeProjectDefaults(snapshot),
         metrics,
       });
     }
   }
 
-  return { manualIterations, cloudPresets };
+  return { manualIterations, cloudPresets, latestWorkspace };
 }

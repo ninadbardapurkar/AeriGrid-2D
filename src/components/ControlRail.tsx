@@ -94,6 +94,9 @@ export const ControlRail: React.FC = () => {
   const [presetNameInput, setPresetNameInput] = useState('');
 
   const activeSavedPreset = savedPresets.find((p) => p.id === project.id) ?? null;
+  const authUser = useAuthStore((s) => s.user);
+  const syncStatus = useAuthStore((s) => s.syncStatus);
+  const syncErrorMessage = useAuthStore((s) => s.syncErrorMessage);
   const selectValue = activeSavedPreset
     ? `saved:${activeSavedPreset.id}`
     : project.presetId;
@@ -136,6 +139,26 @@ export const ControlRail: React.FC = () => {
             <AeroGridLogo size={20} inverted className="shrink-0" />
             <span>AEROGRID 2D</span>
           </span>
+          {authUser && (
+            <span
+              title={syncErrorMessage ?? undefined}
+              className={`shrink-0 border px-1 py-[1px] font-mono text-[8.5px] font-bold uppercase tracking-wider ${
+                syncStatus === 'error'
+                  ? 'border-red-600 bg-red-50 text-red-700'
+                  : syncStatus === 'syncing'
+                    ? 'border-black bg-black/10 text-black'
+                    : 'border-black bg-white text-black'
+              }`}
+            >
+              {syncStatus === 'syncing'
+                ? 'SAVING'
+                : syncStatus === 'synced'
+                  ? 'SYNCED'
+                  : syncStatus === 'error'
+                    ? 'SYNC ERROR'
+                    : 'LOCAL'}
+            </span>
+          )}
 
           <div className="flex shrink-0 items-center gap-0.5">
             <button
